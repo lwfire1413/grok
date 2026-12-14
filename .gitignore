@@ -1,0 +1,7 @@
+/bin/
+/dist/
+/pathline-server.json
+/pathline-client.json
+/*.conf
+.env
+.DS_Store
