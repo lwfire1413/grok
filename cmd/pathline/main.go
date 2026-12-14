@@ -180,7 +180,7 @@ func cmdClient(args []string) error {
 	ctrl := tunnel.NewController(profile, runner, *demo, *confDir)
 	srv := &http.Server{
 		Addr:    *listen,
-		Handler: clientui.Server{Ctrl: ctrl, UI: clientui.UI()}.Handler(),
+		Handler: (&clientui.Server{Ctrl: ctrl, UI: clientui.UI()}).Handler(),
 	}
 	fmt.Printf("Pathline client on http://%s\n", *listen)
 	if *demo {

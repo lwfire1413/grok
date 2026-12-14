@@ -16,8 +16,14 @@ const labels = {
   error: "出错",
 };
 
+let sessionToken = "";
+
 async function api(path, options) {
-  const res = await fetch(path, options);
+  const headers = Object.assign({}, options && options.headers);
+  if (sessionToken) {
+    headers["X-Pathline-Token"] = sessionToken;
+  }
+  const res = await fetch(path, Object.assign({}, options, { headers }));
   const data = await res.json().catch(() => ({}));
   if (!res.ok && !data.state) {
     throw new Error(data.error || res.statusText);
@@ -68,5 +74,11 @@ fullTunnel.addEventListener("change", async () => {
   render(status);
 });
 
-refresh();
-setInterval(refresh, 2000);
+async function boot() {
+  const session = await api("/api/v1/session");
+  sessionToken = session.token || "";
+  await refresh();
+  setInterval(refresh, 2000);
+}
+
+boot();

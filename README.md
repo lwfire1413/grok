@@ -41,7 +41,9 @@ Copy `pathline-client-laptop.json` to your laptop (not the INI private key into 
 ```
 
 Open http://127.0.0.1:8787 and flip the switch. WireGuard must be installed;
-`connect` shells out to `wg-quick` and needs privilege.
+`connect` shells out to `wg-quick` and needs privilege. The page loads a
+per-process token and sends it on connect, disconnect, and settings so
+another website cannot flip the switch.
 
 ### Demo UI (no tunnel)
 
