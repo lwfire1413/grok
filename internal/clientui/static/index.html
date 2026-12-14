@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pathline</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="brand">
+        <div class="mark" aria-hidden="true"></div>
+        <div>
+          <p class="eyebrow">Self-hosted VPN</p>
+          <h1>Pathline</h1>
+        </div>
+      </header>
+
+      <section class="panel" aria-live="polite">
+        <p class="kicker" id="modeLabel">本机开关</p>
+        <button
+          type="button"
+          id="power"
+          class="power"
+          role="switch"
+          aria-checked="false"
+          aria-label="连接 Pathline"
+        >
+          <span class="power-knob"></span>
+        </button>
+        <p class="state" id="stateLabel">已断开</p>
+        <p class="hint" id="message">流量走你自己的网络。</p>
+      </section>
+
+      <dl class="facts">
+        <div>
+          <dt>设备</dt>
+          <dd id="deviceName">—</dd>
+        </div>
+        <div>
+          <dt>隧道地址</dt>
+          <dd id="tunnelAddress">—</dd>
+        </div>
+        <div>
+          <dt>服务器</dt>
+          <dd id="endpoint">—</dd>
+        </div>
+        <div>
+          <dt>出口 IP</dt>
+          <dd id="exitIP">未连接</dd>
+        </div>
+      </dl>
+
+      <label class="toggle-row">
+        <input type="checkbox" id="fullTunnel" checked />
+        <span>全流量隧道（0.0.0.0/0 与 ::/0）</span>
+      </label>
+
+      <p class="foot" id="error" hidden></p>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>
