@@ -26,11 +26,20 @@ class ReviewTests(unittest.TestCase):
             post["completed"] = True
             post["home"] = {"name": "Home", "score": "2"}
             post["away"] = {"name": "Away", "score": "1"}
+            post["conclusion"] = {
+                "lean": "客队方向",
+                "text": "比赛已结束，赛果 Home 2 : 1 Away。我们赛前的判断口径是客队方向。收盘公开价格偏向主队方向。结构候选为对攻候选。触发预警：无。",
+                "invalidate": "首发变化",
+            }
+            post["steps"] = [{"n": 14, "text": post["conclusion"]["text"]}]
             second = apply_reviews([post], data_dir)
             self.assertEqual(second["scored"], 1)
             self.assertEqual(second["hits"], 1)
             self.assertTrue(post["review"]["hit"])
             self.assertIn("赛前锁定的判断是主队方向", post["conclusion"]["text"])
+            self.assertIn("收盘公开价格偏向主队方向", post["conclusion"]["text"])
+            self.assertIn("结构候选为对攻候选", post["steps"][0]["text"])
+            self.assertNotIn("客队方向", post["steps"][0]["text"])
 
     def test_locked_lean_updates_conclusion_step(self):
         with tempfile.TemporaryDirectory() as tmp:

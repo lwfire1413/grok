@@ -105,20 +105,13 @@ def apply_locked_lean(match: dict[str, Any], locked: str | None) -> None:
     current = conclusion.get("lean")
     conclusion["lean"] = locked
     text = conclusion.get("text") or ""
-    if match.get("completed"):
-        home = match.get("home") or {}
-        away = match.get("away") or {}
-        conclusion["text"] = (
-            f"比赛已结束，赛果 {home.get('name')} {home.get('score')} : {away.get('score')} {away.get('name')}。"
-            f"赛前锁定的判断是{locked}。"
-        )
-    elif match.get("state") == "post":
-        conclusion["text"] = (
-            f"比赛状态是{match.get('status') or '未完成'}，还没有正式赛果，不计准确率。"
-            f"赛前锁定的判断是{locked}。"
-        )
-    elif current and current != locked and text:
-        conclusion["text"] = text.replace(f"我们的判断是{current}", f"我们的判断是{locked}", 1)
+    if current:
+        text = text.replace(f"我们的判断是{current}", f"我们的判断是{locked}")
+        text = text.replace(f"我们赛前的判断口径是{current}", f"赛前锁定的判断是{locked}")
+        text = text.replace(f"当前判断口径是{current}", f"赛前锁定的判断是{locked}")
+    if f"赛前锁定的判断是{locked}" not in text and f"我们的判断是{locked}" not in text:
+        text = f"赛前锁定的判断是{locked}。" + text
+    conclusion["text"] = text
     for step in match.get("steps") or []:
         if step.get("n") == 14:
             step["text"] = conclusion["text"] + " 推翻条件：" + (conclusion.get("invalidate") or "")
