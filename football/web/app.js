@@ -7,12 +7,17 @@ let selectedId = null;
 
 function stateLabel(match) {
   if (match.state === "in") return "进行中 " + (match.clock || "");
-  if (match.state === "post") return "已结束";
+  if (match.state === "post" && match.completed) return "已结束";
+  if (match.state === "post") return match.status || "未完成";
   return "未开赛";
 }
 
+function ourLean(match) {
+  return (match.review && match.review.locked_lean) || (match.conclusion && match.conclusion.lean) || "";
+}
+
 function scoreText(match, side) {
-  if (match.state === "pre") return "-";
+  if (match.state === "pre" || (match.state === "post" && !match.completed)) return "-";
   const value = side && side.score;
   return value === undefined || value === null || value === "" ? "-" : value;
 }
@@ -28,7 +33,7 @@ function renderList(matches) {
     const active = match.id === selectedId ? " active" : "";
     return `<button class="match${active}" data-id="${match.id}">
       <strong>${home.name || ""} ${scoreText(match, home)} : ${scoreText(match, away)} ${away.name || ""}</strong>
-      <span>${match.league_name || ""} · ${stateLabel(match)} · ${match.state === "post" ? "赛果已出" : ("我们：" + ((match.conclusion && match.conclusion.lean) || ""))}</span>
+      <span>${match.league_name || ""} · ${stateLabel(match)} · ${match.completed ? "赛果已出" : ("我们：" + ourLean(match))}</span>
     </button>`;
   }).join("");
 }

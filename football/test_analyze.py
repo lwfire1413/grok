@@ -94,6 +94,7 @@ class AnalyzeTests(unittest.TestCase):
     def test_finished_match_leads_with_score(self):
         match = sample_match()
         match["state"] = "post"
+        match["completed"] = True
         match["home"]["score"] = "2"
         match["away"]["score"] = "0"
         result = analyze_match(match)

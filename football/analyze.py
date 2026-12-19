@@ -48,6 +48,7 @@ def analyze_match(match: dict[str, Any], previous: dict[str, Any] | None = None)
         "league_name": match.get("league_name"),
         "kickoff": match.get("kickoff"),
         "state": match.get("state"),
+        "completed": bool(match.get("completed")),
         "status": match.get("status"),
         "detail": match.get("detail"),
         "clock": match.get("clock"),
@@ -307,12 +308,17 @@ def conclude(
     upset = min(upset, 5)
     home_side = match.get("home") or {}
     away_side = match.get("away") or {}
-    if match.get("state") == "post":
+    if match.get("completed"):
         text = (
             f"比赛已结束，赛果 {home_side.get('name')} {home_side.get('score')} : {away_side.get('score')} {away_side.get('name')}。"
             f"我们赛前的判断口径是{lean}。收盘公开价格偏向{price_lean}。这是赛后对照，不是新的赛前判断。"
             f"结构候选为{structure['label']}。"
             f"触发预警：{'、'.join(hits) if hits else '无'}。"
+        )
+    elif match.get("state") == "post":
+        text = (
+            f"比赛状态是{match.get('status') or '未完成'}，还没有正式赛果，不计准确率。"
+            f"当前判断口径是{lean}。"
         )
     else:
         text = (
@@ -337,8 +343,8 @@ def conclude(
 
 
 def review_text(match: dict[str, Any]) -> str:
-    if match.get("state") != "post":
-        return "比赛尚未结束，复盘待赛后填写。禁止在赛前写判断失误。"
+    if not match.get("completed"):
+        return "比赛尚未完成，复盘待正式赛果出来后再填。禁止在赛前写判断失误。"
     home = match.get("home") or {}
     away = match.get("away") or {}
     return (
@@ -358,7 +364,11 @@ def facts_text(match: dict[str, Any], home: dict[str, Any] | None, away: dict[st
         + (
             "尚未开赛。"
             if match.get("state") == "pre"
-            else f"比分 {hs.get('score') or '-'} : {aws.get('score') or '-'}。"
+            else (
+                f"比分 {hs.get('score') or '-'} : {aws.get('score') or '-'}。"
+                if match.get("completed")
+                else f"状态 {match.get('status') or '未完成'}，尚无正式赛果。"
+            )
         )
     )
 

@@ -110,6 +110,7 @@ def normalize_event(league: str, league_name: str, event: dict[str, Any]) -> dic
         "name": event.get("name"),
         "kickoff": event.get("date"),
         "state": status.get("state"),
+        "completed": bool(status.get("completed")),
         "status": status.get("description"),
         "detail": status.get("detail"),
         "clock": (event.get("status") or {}).get("displayClock"),
