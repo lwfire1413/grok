@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>实时足球分析</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <p class="eyebrow">五大联赛 · 公开数据 · 定时刷新</p>
+        <h1>实时足球分析</h1>
+      </div>
+      <div class="meta">
+        <p id="statusLine">正在读取…</p>
+        <button type="button" id="refreshBtn">立即刷新</button>
+      </div>
+    </header>
+
+    <p class="note">
+      范围是英超、西甲、德甲、意甲、法甲。判断以我们自己的近况规则为主，公开价格只作对照。赛前锁定，赛后计准确率。不付款、不下单。缺伤停、xG 或成交量时标明未知。
+    </p>
+
+    <main class="layout">
+      <section class="list" id="matchList" aria-label="比赛列表"></section>
+      <section class="detail" id="matchDetail" aria-live="polite">
+        <p class="empty">选择一场比赛查看 15 步分析。</p>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>
