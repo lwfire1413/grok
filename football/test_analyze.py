@@ -100,6 +100,31 @@ class AnalyzeTests(unittest.TestCase):
         self.assertIn("比赛已结束", result["conclusion"]["text"])
         self.assertIn("2 : 0", result["conclusion"]["text"])
 
+    def test_draw_favorite_is_not_labeled_away(self):
+        from football.analyze import alignment_text
+
+        text = alignment_text(
+            {"probs": {"home": 0.28, "draw": 0.40, "away": 0.32}},
+            {"ppg": 1.2},
+            {"ppg": 1.1},
+        )
+        self.assertIn("价格偏向平局", text)
+        self.assertNotIn("价格偏向客队", text)
+
+    def test_null_first_odds_uses_later_provider(self):
+        match = sample_match()
+        usable = match["summary"]["odds"][0]
+        match["summary"]["odds"] = [None, usable]
+        result = analyze_match(match)
+        self.assertEqual(result["market"]["provider"], "PublicBook")
+        self.assertIsNotNone(result["market"]["probs"])
+
+    def test_form_warning_reason_matches_trigger(self):
+        result = analyze_match(sample_match())
+        form = next(item for item in result["traps"] if item["id"] == "FORM")
+        self.assertEqual(form["hit"], "未触发")
+        self.assertNotIn("主胜价格仍偏低", form["reason"])
+
     def test_our_lean_does_not_copy_the_price(self):
         match = sample_match()
         # Make the away side clearly stronger on recent results, while the price still favors home.

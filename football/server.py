@@ -23,6 +23,7 @@ PORT = 8790
 REFRESH_SECONDS = 180
 
 _lock = threading.Lock()
+_refresh_lock = threading.Lock()
 _state: dict = {
     "status": "starting",
     "fetched_at": None,
@@ -60,28 +61,35 @@ def match_detail(match_id: str) -> dict | None:
 
 
 def refresh() -> None:
-    with _lock:
-        _state["status"] = "refreshing"
-        previous = dict(_state["previous"])
-    slate = collect_slate()
-    analyzed = []
-    next_previous = {}
-    for raw in slate["matches"]:
-        prior = previous.get(raw["id"])
-        item = analyze_match(raw, prior)
-        analyzed.append(item)
-        next_previous[raw["id"]] = {"market": item.get("market")}
-    accuracy = apply_reviews(analyzed, DATA)
-    now = datetime.now(timezone.utc).isoformat()
-    with _lock:
-        _state["status"] = "ready"
-        _state["fetched_at"] = slate["fetched_at"]
-        _state["analyzed_at"] = now
-        _state["errors"] = slate["errors"]
-        _state["matches"] = analyzed
-        _state["previous"] = next_previous
-        _state["accuracy"] = accuracy
-    persist(slate, analyzed)
+    with _refresh_lock:
+        with _lock:
+            _state["status"] = "refreshing"
+            previous = dict(_state["previous"])
+        try:
+            slate = collect_slate()
+            analyzed = []
+            next_previous = {}
+            for raw in slate["matches"]:
+                prior = previous.get(raw["id"])
+                item = analyze_match(raw, prior)
+                analyzed.append(item)
+                next_previous[raw["id"]] = {"market": item.get("market")}
+            accuracy = apply_reviews(analyzed, DATA)
+            now = datetime.now(timezone.utc).isoformat()
+            with _lock:
+                _state["status"] = "ready"
+                _state["fetched_at"] = slate["fetched_at"]
+                _state["analyzed_at"] = now
+                _state["errors"] = slate["errors"]
+                _state["matches"] = analyzed
+                _state["previous"] = next_previous
+                _state["accuracy"] = accuracy
+            persist(slate, analyzed)
+        except Exception as exc:
+            with _lock:
+                _state["status"] = "error"
+                _state["errors"] = [{"error": str(exc)}]
+            raise
 
 
 def persist(slate: dict, analyzed: list[dict]) -> None:
@@ -98,10 +106,8 @@ def loop() -> None:
     while True:
         try:
             refresh()
-        except Exception as exc:  # keep the server alive if one refresh fails
-            with _lock:
-                _state["status"] = "error"
-                _state["errors"] = [{"error": str(exc)}]
+        except Exception:
+            pass  # refresh() already records the error state
         time.sleep(REFRESH_SECONDS)
 
 
@@ -139,7 +145,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         if urlparse(self.path).path == "/api/refresh":
-            refresh()
+            try:
+                refresh()
+            except Exception:
+                self.send_json(snapshot(), 500)
+                return
             self.send_json(snapshot())
             return
         self.send_json({"error": "not found"}, 404)

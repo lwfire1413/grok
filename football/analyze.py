@@ -73,9 +73,17 @@ def step(number: int, title: str, text: str, source: str) -> dict[str, Any]:
     return {"n": number, "title": title, "text": text, "source": source}
 
 
+def first_odds(entries: Any) -> dict[str, Any] | None:
+    if not isinstance(entries, list):
+        return None
+    for entry in entries:
+        if isinstance(entry, dict) and (entry.get("moneyline") or entry.get("drawOdds") or entry.get("provider")):
+            return entry
+    return None
+
+
 def read_market(match: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
-    odds_list = summary.get("odds") or []
-    raw = odds_list[0] if odds_list else (match.get("odds_board") or {})
+    raw = first_odds(summary.get("odds")) or first_odds([match.get("odds_board")]) or {}
     money = raw.get("moneyline") or {}
     home_close = american_to_decimal(((money.get("home") or {}).get("close") or {}).get("odds"))
     draw_close = american_to_decimal(((money.get("draw") or {}).get("close") or {}).get("odds") or (raw.get("drawOdds") or {}).get("moneyLine"))
@@ -256,11 +264,21 @@ def check_traps(market: dict[str, Any], movement: dict[str, Any], home: dict[str
     form_gap = None
     if home.get("ppg") is not None and away.get("ppg") is not None:
         form_gap = home["ppg"] - away["ppg"]
+    form_hit = form_gap is not None and form_gap < -0.4 and home_odds is not None and home_odds < 2.0
+    if form_gap is None:
+        form_reason = "近况不足，无法比较。"
+    elif form_hit:
+        form_reason = "主队近况积分效率低于客队，但主胜价格仍偏低。"
+    else:
+        form_reason = (
+            f"主队近况积分效率差 {form_gap:.2f}，主胜现价 {fmt_odds(home_odds)}，"
+            "未同时满足近况落后且主胜价格偏低。"
+        )
     traps.append({
         "id": "FORM",
         "name": "近况与主胜热度相反",
-        "hit": "触发" if form_gap is not None and form_gap < -0.4 and home_odds is not None and home_odds < 2.0 else "未触发",
-        "reason": "主队近况积分效率低于客队，但主胜价格仍偏低。" if form_gap is not None else "近况不足，无法比较。",
+        "hit": "触发" if form_hit else "未触发",
+        "reason": form_reason,
     })
     return traps
 
@@ -422,7 +440,8 @@ def alignment_text(market: dict[str, Any], home: dict[str, Any], away: dict[str,
     if not probs or home.get("ppg") is None or away.get("ppg") is None:
         return "对照：近况或价格不足，标记未知。"
     form_lean = "主队" if home["ppg"] > away["ppg"] else "客队" if away["ppg"] > home["ppg"] else "接近"
-    price_lean = "主队" if probs["home"] >= probs["away"] and probs["home"] >= probs["draw"] else "客队" if probs["away"] > probs["home"] else "平局"
+    price_side = market_lean(probs)
+    price_lean = {"主队方向": "主队", "客队方向": "客队", "平局方向": "平局"}.get(price_side, "未知")
     same = "同向" if form_lean == price_lean else "不同向"
     return f"近况偏向{form_lean}，价格偏向{price_lean}，两者{same}。不同向时先查伤停和临场变动，不直接反向。"
 

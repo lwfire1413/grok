@@ -80,8 +80,11 @@ async function loadDetail(id) {
   const res = await fetch("/api/matches/" + id);
   if (!res.ok) return;
   const match = await res.json();
+  if (String(id) !== String(selectedId)) return;
   renderDetail(match);
-  renderList((await (await fetch("/api/status")).json()).matches || []);
+  const status = await (await fetch("/api/status")).json();
+  if (String(id) !== String(selectedId)) return;
+  renderList(status.matches || []);
 }
 
 listEl.addEventListener("click", async (event) => {

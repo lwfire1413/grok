@@ -102,7 +102,7 @@ def normalize_event(league: str, league_name: str, event: dict[str, Any]) -> dic
         elif side.get("homeAway") == "away":
             away = side
     status = (event.get("status") or {}).get("type") or {}
-    odds = (comp.get("odds") or [None])[0] or {}
+    odds = next((entry for entry in (comp.get("odds") or []) if isinstance(entry, dict)), {})
     return {
         "id": str(event.get("id")),
         "league": league,
