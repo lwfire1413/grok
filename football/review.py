@@ -72,16 +72,17 @@ def apply_reviews(matches: list[dict[str, Any]], data_dir: Path) -> dict[str, An
         if match.get("completed") and record and not record.get("scored"):
             actual = result_side(match)
             if actual is None:
-                continue
-            record["actual"] = actual
-            record["scored_at"] = now
-            if record.get("lean") == "胶着":
-                record["scored"] = False
-                record["excluded"] = True
-                record["hit"] = None
+                record["actual"] = None
             else:
-                record["scored"] = True
-                record["hit"] = record.get("lean") == actual
+                record["actual"] = actual
+                record["scored_at"] = now
+                if record.get("lean") == "胶着":
+                    record["scored"] = False
+                    record["excluded"] = True
+                    record["hit"] = None
+                else:
+                    record["scored"] = True
+                    record["hit"] = record.get("lean") == actual
         if record:
             match["review"] = {
                 "locked_lean": record.get("lean"),
@@ -111,8 +112,16 @@ def apply_locked_lean(match: dict[str, Any], locked: str | None) -> None:
             f"比赛已结束，赛果 {home.get('name')} {home.get('score')} : {away.get('score')} {away.get('name')}。"
             f"赛前锁定的判断是{locked}。"
         )
+    elif match.get("state") == "post":
+        conclusion["text"] = (
+            f"比赛状态是{match.get('status') or '未完成'}，还没有正式赛果，不计准确率。"
+            f"赛前锁定的判断是{locked}。"
+        )
     elif current and current != locked and text:
         conclusion["text"] = text.replace(f"我们的判断是{current}", f"我们的判断是{locked}", 1)
+    for step in match.get("steps") or []:
+        if step.get("n") == 14:
+            step["text"] = conclusion["text"] + " 推翻条件：" + (conclusion.get("invalidate") or "")
 
 
 def accuracy(ledger: dict[str, Any]) -> dict[str, Any]:

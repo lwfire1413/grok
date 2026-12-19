@@ -32,6 +32,48 @@ class ReviewTests(unittest.TestCase):
             self.assertTrue(post["review"]["hit"])
             self.assertIn("赛前锁定的判断是主队方向", post["conclusion"]["text"])
 
+    def test_locked_lean_updates_conclusion_step(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            pre = {
+                "id": "8",
+                "state": "pre",
+                "home": {"name": "Home", "score": "0"},
+                "away": {"name": "Away", "score": "0"},
+                "conclusion": {"lean": "主队方向", "text": "我们的判断是主队方向。", "invalidate": "首发变化"},
+                "steps": [{"n": 14, "text": "我们的判断是主队方向。"}],
+            }
+            apply_reviews([pre], data_dir)
+            later = dict(pre)
+            later["conclusion"] = {"lean": "客队方向", "text": "我们的判断是客队方向。", "invalidate": "首发变化"}
+            later["steps"] = [{"n": 14, "text": "我们的判断是客队方向。"}]
+            apply_reviews([later], data_dir)
+            self.assertEqual(later["conclusion"]["lean"], "主队方向")
+            self.assertIn("主队方向", later["steps"][0]["text"])
+            self.assertNotIn("客队方向", later["steps"][0]["text"])
+
+    def test_unscored_final_keeps_locked_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            pre = {
+                "id": "6",
+                "state": "pre",
+                "home": {"name": "Home", "score": "0"},
+                "away": {"name": "Away", "score": "0"},
+                "conclusion": {"lean": "主队方向", "text": "我们的判断是主队方向。"},
+            }
+            apply_reviews([pre], data_dir)
+            final = dict(pre)
+            final["state"] = "post"
+            final["completed"] = True
+            final["home"] = {"name": "Home", "score": None}
+            final["away"] = {"name": "Away", "score": None}
+            final["conclusion"] = {"lean": "客队方向", "text": "我们的判断是客队方向。"}
+            apply_reviews([final], data_dir)
+            self.assertEqual(final["review"]["locked_lean"], "主队方向")
+            self.assertEqual(final["conclusion"]["lean"], "主队方向")
+            self.assertFalse(final["review"]["scored"])
+
     def test_postponed_match_is_not_scored(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp)

@@ -366,7 +366,7 @@ def facts_text(match: dict[str, Any], home: dict[str, Any] | None, away: dict[st
             if match.get("state") == "pre"
             else (
                 f"比分 {hs.get('score') or '-'} : {aws.get('score') or '-'}。"
-                if match.get("completed")
+                if match.get("completed") or match.get("state") == "in"
                 else f"状态 {match.get('status') or '未完成'}，尚无正式赛果。"
             )
         )

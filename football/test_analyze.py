@@ -101,6 +101,24 @@ class AnalyzeTests(unittest.TestCase):
         self.assertIn("比赛已结束", result["conclusion"]["text"])
         self.assertIn("2 : 0", result["conclusion"]["text"])
 
+    def test_live_match_keeps_current_score(self):
+        from football.analyze import facts_text
+
+        text = facts_text(
+            {
+                "league_name": "英超",
+                "kickoff": "2026-12-19T15:00Z",
+                "status": "In Progress",
+                "state": "in",
+                "completed": False,
+                "home": {"name": "Home FC", "score": "1", "record": "1-0-0"},
+                "away": {"name": "Away FC", "score": "0", "record": "0-0-1"},
+            },
+            None,
+            None,
+        )
+        self.assertIn("比分 1 : 0", text)
+
     def test_draw_favorite_is_not_labeled_away(self):
         from football.analyze import alignment_text
 
