@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from football.odds import american_to_decimal, implied_probs, overround
+from football.stance import STANCE, market_lean, our_lean
 
 
 def analyze_match(match: dict[str, Any], previous: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -37,7 +38,7 @@ def analyze_match(match: dict[str, Any], previous: dict[str, Any] | None = None)
         step(11, "场地", f"场地：{match.get('venue') or '未知'}。天气坐标未提供，本维度标记未知。", "ESPN venue"),
         step(12, "场外新闻", news_text(summary), "ESPN news"),
         step(13, "一致与矛盾", matrix_text(market, form_home, form_away, traps), "以上步骤汇总"),
-        step(14, "分析结论", conclusion["text"] + " 推翻条件：" + conclusion["invalidate"], "模型输出，不是投注指令"),
+        step(14, "分析结论", conclusion["text"] + " 推翻条件：" + conclusion["invalidate"], "我们自己的判断规则，价格只作对照"),
         step(15, "赛后复盘", review_text(match), "赛果回写"),
     ]
 
@@ -274,11 +275,9 @@ def conclude(
     structure: dict[str, str],
     traps: list[dict[str, str]],
 ) -> dict[str, Any]:
-    probs = market.get("probs") or {}
-    lean = "观望"
-    if probs:
-        lean = max(probs, key=probs.get)
-        lean = {"home": "主队方向", "draw": "平局方向", "away": "客队方向"}[lean]
+    judgment = our_lean(home, away)
+    lean = judgment["lean"]
+    price_lean = market_lean(market.get("probs"))
     hits = [t["name"] for t in traps if t["hit"] == "触发"]
     upset = 1
     if hits:
@@ -293,13 +292,14 @@ def conclude(
     if match.get("state") == "post":
         text = (
             f"比赛已结束，赛果 {home_side.get('name')} {home_side.get('score')} : {away_side.get('score')} {away_side.get('name')}。"
-            f"收盘公开价格赛前更偏向{lean}，这是赛后对照，不是新的赛前判断。"
+            f"我们赛前的判断口径是{lean}。收盘公开价格偏向{price_lean}。这是赛后对照，不是新的赛前判断。"
             f"结构候选为{structure['label']}。"
             f"触发预警：{'、'.join(hits) if hits else '无'}。"
         )
     else:
         text = (
-            f"当前公开价格更偏向{lean}。"
+            f"我们的判断是{lean}。{judgment['reason']}"
+            f"公开价格偏向{price_lean}，只作对照。"
             f"结构候选为{structure['label']}。"
             f"触发预警：{'、'.join(hits) if hits else '无'}。"
             f"冷门观察等级 {upset}/5。"
@@ -308,6 +308,8 @@ def conclude(
     invalidate = "若首发显示主力骨架缺阵，或临场主价格反向大幅变动，当前方向作废。"
     return {
         "lean": lean,
+        "market_lean": price_lean,
+        "stance": STANCE,
         "upset_level": upset,
         "text": text,
         "invalidate": invalidate,

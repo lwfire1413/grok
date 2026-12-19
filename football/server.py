@@ -12,6 +12,8 @@ from urllib.parse import urlparse
 
 from football.analyze import analyze_match
 from football.collect import collect_slate
+from football.review import apply_reviews
+from football.stance import STANCE
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -28,6 +30,7 @@ _state: dict = {
     "errors": [],
     "matches": [],
     "previous": {},
+    "accuracy": {"scored": 0, "hits": 0, "rate": None, "locked": 0},
 }
 
 
@@ -39,6 +42,8 @@ def snapshot() -> dict:
             "analyzed_at": _state["analyzed_at"],
             "errors": list(_state["errors"]),
             "match_count": len(_state["matches"]),
+            "accuracy": dict(_state["accuracy"]),
+            "stance": STANCE,
             "matches": [
                 {k: v for k, v in match.items() if k != "steps"}
                 for match in _state["matches"]
@@ -66,6 +71,7 @@ def refresh() -> None:
         item = analyze_match(raw, prior)
         analyzed.append(item)
         next_previous[raw["id"]] = {"market": item.get("market")}
+    accuracy = apply_reviews(analyzed, DATA)
     now = datetime.now(timezone.utc).isoformat()
     with _lock:
         _state["status"] = "ready"
@@ -74,6 +80,7 @@ def refresh() -> None:
         _state["errors"] = slate["errors"]
         _state["matches"] = analyzed
         _state["previous"] = next_previous
+        _state["accuracy"] = accuracy
     persist(slate, analyzed)
 
 

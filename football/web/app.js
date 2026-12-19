@@ -28,7 +28,7 @@ function renderList(matches) {
     const active = match.id === selectedId ? " active" : "";
     return `<button class="match${active}" data-id="${match.id}">
       <strong>${home.name || ""} ${scoreText(match, home)} : ${scoreText(match, away)} ${away.name || ""}</strong>
-      <span>${match.league_name || ""} · ${stateLabel(match)} · ${match.state === "post" ? "赛果已出" : ((match.conclusion && match.conclusion.lean) || "")}</span>
+      <span>${match.league_name || ""} · ${stateLabel(match)} · ${match.state === "post" ? "赛果已出" : ("我们：" + ((match.conclusion && match.conclusion.lean) || ""))}</span>
     </button>`;
   }).join("");
 }
@@ -64,7 +64,9 @@ function escapeHtml(value) {
 async function loadStatus() {
   const res = await fetch("/api/status");
   const data = await res.json();
-  statusLine.textContent = `${data.status} · ${data.match_count} 场 · 更新 ${data.analyzed_at || "尚未完成"}`;
+  const acc = data.accuracy || {};
+  const rate = acc.rate == null ? "尚无赛后样本" : `${acc.hits}/${acc.scored}，${Math.round(acc.rate * 100)}%`;
+  statusLine.textContent = `${data.status} · ${data.match_count} 场 · 已锁定 ${acc.locked || 0} · 准确率 ${rate} · 更新 ${data.analyzed_at || "尚未完成"}`;
   renderList(data.matches || []);
   if (!selectedId && data.matches && data.matches[0]) {
     selectedId = data.matches[0].id;

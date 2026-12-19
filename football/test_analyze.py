@@ -100,6 +100,21 @@ class AnalyzeTests(unittest.TestCase):
         self.assertIn("比赛已结束", result["conclusion"]["text"])
         self.assertIn("2 : 0", result["conclusion"]["text"])
 
+    def test_our_lean_does_not_copy_the_price(self):
+        match = sample_match()
+        # Make the away side clearly stronger on recent results, while the price still favors home.
+        match["summary"]["lastFiveGames"][0]["events"] = [
+            {"gameResult": "L", "homeTeamId": "10", "awayTeamId": "99", "homeTeamScore": "0", "awayTeamScore": "2", "score": "0-2", "opponent": {"displayName": "X"}},
+            {"gameResult": "L", "homeTeamId": "88", "awayTeamId": "10", "homeTeamScore": "3", "awayTeamScore": "0", "score": "3-0", "opponent": {"displayName": "Y"}},
+        ]
+        match["summary"]["lastFiveGames"][1]["events"] = [
+            {"gameResult": "W", "homeTeamId": "20", "awayTeamId": "77", "homeTeamScore": "2", "awayTeamScore": "0", "score": "2-0", "opponent": {"displayName": "Z"}},
+            {"gameResult": "W", "homeTeamId": "66", "awayTeamId": "20", "homeTeamScore": "0", "awayTeamScore": "3", "score": "0-3", "opponent": {"displayName": "Q"}},
+        ]
+        result = analyze_match(match)
+        self.assertEqual(result["conclusion"]["lean"], "客队方向")
+        self.assertEqual(result["conclusion"]["market_lean"], "主队方向")
+
     def test_cheap_home_drift_is_flagged(self):
         match = sample_match()
         # close +100 is decimal 2.00, outside 1.80-1.95, so force a cheap price that drifted up

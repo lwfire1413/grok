@@ -2,6 +2,8 @@
 
 在本机持续抓取公开比赛数据，按固定步骤输出分析。系统只做分析，不付款、不下单。
 
+判断以我们自己的规则为主：近况和主场修正决定方向，公开价格只作对照。赛前锁定判断，赛后计准确率。外部开源项目只借鉴数据方法和复盘方式，不直接采用它们的预测结论。
+
 ## 运行
 
 ```bash
@@ -27,5 +29,5 @@ python3 -m football.server
 ## 测试
 
 ```bash
-python3 -m unittest football.test_analyze
+python3 -m unittest football.test_analyze football.test_review
 ```
