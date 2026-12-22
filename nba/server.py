@@ -54,14 +54,15 @@ def refresh() -> None:
     with _refresh_lock:
         with _lock:
             _state["status"] = "refreshing"
+            _state["errors"] = []
         try:
             slate = collect_slate()
+            persist(slate)
             with _lock:
                 _state["status"] = "ready"
                 _state["fetched_at"] = slate["fetched_at"]
                 _state["errors"] = slate["errors"]
                 _state["games"] = slate["games"]
-            persist(slate)
         except Exception as exc:
             with _lock:
                 _state["status"] = "error"

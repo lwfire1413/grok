@@ -4,6 +4,7 @@ const statusLine = document.getElementById("statusLine");
 const refreshBtn = document.getElementById("refreshBtn");
 let selectedId = null;
 let selectionLost = false;
+let lostId = null;
 let pollTimer = null;
 
 const STATS = [
@@ -126,9 +127,16 @@ function statusText(data) {
   const label = data.status === "ready" ? "已更新" : data.status === "refreshing" || data.status === "starting" ? "正在读取" : data.status === "error" ? "读取失败" : data.status;
   const parts = [`${label} · ${data.game_count || 0} 场 · 更新 ${formatTime(data.fetched_at)}`];
   const errors = data.errors || [];
+  if (data.status === "starting" || data.status === "refreshing") {
+    return parts.join(" · ");
+  }
   if (data.status === "error") {
     const detail = errors.map((item) => item.error).filter(Boolean).join("、");
-    parts.push(detail ? `本次刷新失败，仍显示上次取到的比赛：${detail}` : "本次刷新失败，仍显示上次取到的比赛");
+    if (data.game_count) {
+      parts.push(detail ? `本次刷新失败，仍显示上次取到的比赛：${detail}` : "本次刷新失败，仍显示上次取到的比赛");
+    } else {
+      parts.push(detail ? `本次刷新失败，尚未取到比赛：${detail}` : "本次刷新失败，尚未取到比赛");
+    }
   } else if (errors.length) {
     const days = errors.map((item) => item.day).filter(Boolean);
     if (days.length && !(data.game_count || 0)) {
@@ -153,6 +161,7 @@ function schedulePoll(status) {
 }
 
 function clearSelection(message) {
+  lostId = selectedId;
   selectedId = null;
   selectionLost = true;
   detailEl.innerHTML = `<p class="empty">${escapeHtml(message)}</p>`;
@@ -163,6 +172,11 @@ async function loadStatus() {
     const data = await (await fetch("/api/status")).json();
     const games = data.games || [];
     statusLine.textContent = statusText(data);
+    if (selectionLost && lostId && games.some((game) => String(game.id) === String(lostId))) {
+      selectedId = lostId;
+      lostId = null;
+      selectionLost = false;
+    }
     if (selectedId && !games.some((game) => String(game.id) === String(selectedId))) {
       clearSelection("这场比赛已不在当前窗口。");
     }
@@ -195,6 +209,7 @@ listEl.addEventListener("click", async (event) => {
   if (!button) return;
   selectedId = button.dataset.id;
   selectionLost = false;
+  lostId = null;
   renderList((await (await fetch("/api/status")).json()).games || []);
   await loadDetail(selectedId);
 });
