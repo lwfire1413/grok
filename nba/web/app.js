@@ -3,6 +3,7 @@ const detailEl = document.getElementById("gameDetail");
 const statusLine = document.getElementById("statusLine");
 const refreshBtn = document.getElementById("refreshBtn");
 let selectedId = null;
+let pollTimer = null;
 
 const STATS = [
   ["fieldGoalPct", "投篮命中率"],
@@ -14,8 +15,19 @@ const STATS = [
   ["fouls", "犯规"],
 ];
 
+function periodLabel(period) {
+  const value = Number(period);
+  if (!Number.isFinite(value) || value <= 0) return "节次缺失";
+  if (value <= 4) return `第${value}节`;
+  return `加时${value - 4}`;
+}
+
 function stateLabel(game) {
-  if (game.state === "in") return `第${game.period || "-"}节 ${game.clock || ""}`.trim();
+  if (game.state === "in") {
+    const detail = String(game.detail || "");
+    if (/halftime|中场/i.test(detail)) return "中场休息";
+    return `${periodLabel(game.period)} ${game.clock || ""}`.trim();
+  }
   if (game.completed) return "已结束";
   if (game.state === "post") return game.status || "未完成";
   return "未开赛";
@@ -27,9 +39,12 @@ function scoreText(game, side) {
   return value === undefined || value === null || value === "" ? "-" : value;
 }
 
-function renderList(games) {
+function renderList(games, status) {
   if (!games.length) {
-    listEl.innerHTML = '<p class="empty" style="padding:16px">当前窗口没有取到比赛。</p>';
+    const waiting = status === "starting" || status === "refreshing";
+    listEl.innerHTML = waiting
+      ? '<p class="empty" style="padding:16px">正在读取比赛…</p>'
+      : '<p class="empty" style="padding:16px">当前窗口没有取到比赛。</p>';
     return;
   }
   listEl.innerHTML = games.map((game) => {
@@ -56,7 +71,7 @@ function renderDetail(game) {
   const quarters = game.state === "pre"
     ? `<tr><td colspan="3">待开赛</td></tr>`
     : Array.from({ length: quarterRows }, (_, index) =>
-      `<tr><td>第${index + 1}节</td><td>${escapeHtml((away.periods || [])[index] || "-")}</td><td>${escapeHtml((home.periods || [])[index] || "-")}</td></tr>`
+      `<tr><td>${periodLabel(index + 1)}</td><td>${escapeHtml((away.periods || [])[index] || "-")}</td><td>${escapeHtml((home.periods || [])[index] || "-")}</td></tr>`
     ).join("") || `<tr><td colspan="3">节次得分缺失</td></tr>`;
   const injuries = (game.injuries || []).map((item) =>
     `<li>${escapeHtml(item.team)} · ${escapeHtml(item.player)} · ${escapeHtml(item.status)} · ${escapeHtml(item.reason)} · ${escapeHtml(formatTime(item.updated))}</li>`
@@ -106,18 +121,58 @@ function escapeHtml(value) {
   return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
+function statusText(data) {
+  const label = data.status === "ready" ? "已更新" : data.status === "refreshing" || data.status === "starting" ? "正在读取" : data.status === "error" ? "读取失败" : data.status;
+  const parts = [`${label} · ${data.game_count || 0} 场 · 更新 ${formatTime(data.fetched_at)}`];
+  const errors = data.errors || [];
+  if (errors.length) {
+    const days = errors.map((item) => item.day || item.error).filter(Boolean).join("、");
+    parts.push(days ? `部分赛程未取到：${days}` : "部分赛程未取到");
+  }
+  return parts.join(" · ");
+}
+
+function schedulePoll(status) {
+  if (pollTimer) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+  const delay = status === "starting" || status === "refreshing" ? 1500 : 30000;
+  pollTimer = setTimeout(loadStatus, delay);
+}
+
+function clearSelection(message) {
+  selectedId = null;
+  detailEl.innerHTML = `<p class="empty">${escapeHtml(message)}</p>`;
+}
+
 async function loadStatus() {
-  const data = await (await fetch("/api/status")).json();
-  const statusText = data.status === "ready" ? "已更新" : data.status === "refreshing" ? "正在刷新" : data.status;
-  statusLine.textContent = `${statusText} · ${data.game_count} 场 · 更新 ${formatTime(data.fetched_at)}`;
-  if (!selectedId && data.games && data.games[0]) selectedId = data.games[0].id;
-  renderList(data.games || []);
-  if (selectedId) await loadDetail(selectedId);
+  try {
+    const data = await (await fetch("/api/status")).json();
+    const games = data.games || [];
+    statusLine.textContent = statusText(data);
+    if (selectedId && !games.some((game) => String(game.id) === String(selectedId))) {
+      clearSelection("这场比赛已不在当前窗口。");
+    }
+    if (!selectedId && games[0]) selectedId = games[0].id;
+    renderList(games, data.status);
+    if (selectedId) await loadDetail(selectedId);
+    schedulePoll(data.status);
+  } catch (error) {
+    statusLine.textContent = "读取失败，稍后重试";
+    schedulePoll("error");
+  }
 }
 
 async function loadDetail(id) {
   const res = await fetch("/api/games/" + id);
-  if (!res.ok) return;
+  if (!res.ok) {
+    if (String(id) === String(selectedId)) {
+      clearSelection("这场比赛已不在当前窗口。");
+      renderList((await (await fetch("/api/status")).json()).games || []);
+    }
+    return;
+  }
   const game = await res.json();
   if (String(id) !== String(selectedId)) return;
   renderDetail(game);
@@ -140,4 +195,3 @@ refreshBtn.addEventListener("click", async () => {
 });
 
 loadStatus();
-setInterval(loadStatus, 30000);

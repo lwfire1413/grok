@@ -8,9 +8,11 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 UA = "Mozilla/5.0 (compatible; grok-nba-board/0.1; research)"
 BASE = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
+SLATE_TZ = ZoneInfo("America/New_York")
 
 STAT_LABELS = {
     "fieldGoalPct": "投篮命中率",
@@ -33,7 +35,10 @@ def fetch_json(url: str, timeout: int = 20) -> Any:
 
 def date_window(now: datetime | None = None) -> list[str]:
     now = now or datetime.now(timezone.utc)
-    return [(now + timedelta(days=delta)).strftime("%Y%m%d") for delta in (-1, 0, 1)]
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    slate_day = now.astimezone(SLATE_TZ)
+    return [(slate_day + timedelta(days=delta)).strftime("%Y%m%d") for delta in (-1, 0, 1)]
 
 
 def collect_slate(now: datetime | None = None) -> dict[str, Any]:

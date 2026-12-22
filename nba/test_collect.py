@@ -1,6 +1,8 @@
 import unittest
 
-from nba.collect import missing_fields, normalize_event, parse_box, parse_injuries
+from datetime import datetime, timezone
+
+from nba.collect import date_window, missing_fields, normalize_event, parse_box, parse_injuries
 
 
 class CollectTests(unittest.TestCase):
@@ -43,6 +45,11 @@ class CollectTests(unittest.TestCase):
         missing = missing_fields({"summary_ok": True, "state": "pre", "injuries": [], "box": {}})
         self.assertTrue(any("未开始" in item for item in missing))
         self.assertTrue(any("盘口" in item for item in missing))
+
+    def test_date_window_uses_eastern_slate_date(self):
+        # 02:00 UTC on Dec 23 is still Dec 22 evening in New York.
+        now = datetime(2026, 12, 23, 2, 0, tzinfo=timezone.utc)
+        self.assertEqual(date_window(now), ["20261221", "20261222", "20261223"])
 
 
 if __name__ == "__main__":
