@@ -79,9 +79,10 @@ function renderDetail(game) {
       `<tr><td>${periodLabel(index + 1)}</td><td>${escapeHtml((away.periods || [])[index] || "-")}</td><td>${escapeHtml((home.periods || [])[index] || "-")}</td></tr>`
     ).join("") || `<tr><td colspan="3">节次得分缺失</td></tr>`;
   const injuries = (game.injuries || []).map((item) => {
+    const official = item.source === "NBA official injury report";
     const stamp = item.updated
       ? formatTime(item.updated)
-      : ((game.official_injuries || {}).report_time || "官方报告未给更新时间");
+      : (official ? ((game.official_injuries || {}).report_time || "官方报告未给更新时间") : "时间缺失");
     return `<li>${escapeHtml(item.team)} · ${escapeHtml(item.player)} · ${escapeHtml(item.status)} · ${escapeHtml(item.reason)} · ${escapeHtml(stamp)}</li>`;
   }).join("") || "<li>伤病名单缺失或为空</li>";
   const missing = (game.missing || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("");

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import urllib.error
 import urllib.request
@@ -671,13 +672,31 @@ def roster_positions(team_id: str) -> dict[str, str]:
     return positions
 
 
-def league_metrics(as_of: datetime) -> dict[str, dict[str, Any]]:
+def cached_metrics_ready(as_of: datetime) -> dict[str, dict[str, Any]] | None:
     cached_at = _METRICS_CACHE.get("at")
     cached = dict(_METRICS_CACHE.get("teams") or {})
-    cache_fresh = bool(cached_at and (as_of - cached_at).total_seconds() < METRICS_CACHE_SECONDS)
-    teams = league_teams()
+    if not cached_at or (as_of - cached_at).total_seconds() >= METRICS_CACHE_SECONDS:
+        return None
+    if len(cached) < 25 or any(metrics_incomplete(team) for team in cached.values()):
+        return None
+    return cached
+
+
+def league_metrics(as_of: datetime) -> dict[str, dict[str, Any]]:
+    ready = cached_metrics_ready(as_of)
+    if ready is not None:
+        return ready
+    cached = dict(_METRICS_CACHE.get("teams") or {})
+    try:
+        teams = league_teams()
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+        if cached:
+            return cached
+        raise
     team_metrics: dict[str, dict[str, Any]] = {}
     pending = []
+    cached_at = _METRICS_CACHE.get("at")
+    cache_fresh = bool(cached_at and (as_of - cached_at).total_seconds() < METRICS_CACHE_SECONDS)
     for team in teams:
         cached_team = cached.get(team["id"])
         if cache_fresh and cached_team and not metrics_incomplete(cached_team):

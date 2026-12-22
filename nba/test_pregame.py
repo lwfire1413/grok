@@ -1,14 +1,18 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
+from nba import pregame
 from nba.pregame import (
     american_to_decimal,
+    cached_metrics_ready,
     classify_skeleton,
     estimate_possessions,
     evaluate_game,
     in_bottom,
     interior_core_out,
     is_unavailable,
+    league_metrics,
     metrics_incomplete,
     over_rate,
     parse_line,
@@ -116,6 +120,23 @@ class PregameTests(unittest.TestCase):
         self.assertTrue(metrics_incomplete({"error": "timeout"}))
         self.assertTrue(metrics_incomplete({"games_played": 10, "box_games": 0}))
         self.assertFalse(metrics_incomplete({"games_played": 10, "box_games": 8, "ortg": 110}))
+
+    def test_fresh_metrics_cache_survives_team_list_failure(self):
+        now = datetime(2026, 12, 22, 13, 0, tzinfo=timezone.utc)
+        cached = {
+            str(index): {"team_id": str(index), "games_played": 10, "box_games": 8, "ortg": 110.0}
+            for index in range(30)
+        }
+        original = dict(pregame._METRICS_CACHE)
+        pregame._METRICS_CACHE["at"] = now - timedelta(seconds=30)
+        pregame._METRICS_CACHE["teams"] = cached
+        try:
+            self.assertEqual(len(cached_metrics_ready(now) or {}), 30)
+            with patch("nba.pregame.league_teams", side_effect=TimeoutError("teams down")):
+                self.assertEqual(len(league_metrics(now)), 30)
+        finally:
+            pregame._METRICS_CACHE.clear()
+            pregame._METRICS_CACHE.update(original)
 
     def test_interior_core_out_requires_center(self):
         group = {"skeleton": [{"position": "G", "is_out": True}], "rotation": [{"position": "C", "is_out": True}]}
