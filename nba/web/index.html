@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NBA 实时看板</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <p class="eyebrow">第一段 · 只展示已取到的数据</p>
+        <h1>NBA 实时看板</h1>
+      </div>
+      <div class="meta">
+        <p id="statusLine">正在读取…</p>
+        <button type="button" id="refreshBtn">立即刷新</button>
+      </div>
+    </header>
+    <p class="note">这里显示赛程、比分、节次、技术统计和伤病。盘口、赛前方向和 CBA 尚未接入。缺失项会单独列出。</p>
+    <main class="layout">
+      <section class="list" id="gameList" aria-label="比赛列表"></section>
+      <section class="detail" id="gameDetail" aria-live="polite">
+        <p class="empty">选择一场比赛查看统计和伤病。</p>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>
