@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from nba import pregame
+from nba.model import decide_total, project_matchup
 from nba.pregame import (
     american_to_decimal,
     cached_metrics_ready,
@@ -137,6 +138,37 @@ class PregameTests(unittest.TestCase):
         finally:
             pregame._METRICS_CACHE.clear()
             pregame._METRICS_CACHE.update(original)
+
+    def test_model_edge_needs_structure_support(self):
+        model = project_matchup(
+            {"avg_possessions": 100, "ortg": 118, "drtg": 110},
+            {"avg_possessions": 100, "ortg": 116, "drtg": 108},
+            {},
+            {},
+            {"skeleton": []},
+            {"skeleton": []},
+            {"total_close": 220.5, "spread_home_close": -2.5},
+        )
+        self.assertTrue(model["ready"])
+        self.assertAlmostEqual(model["model_total"], 226.0)
+        self.assertEqual(model["total_view"], "大球")
+        supported = decide_total(model, ["一方防守效率倒数前5"], [])
+        self.assertEqual(supported["main_direction"], "大球")
+        unsupported = decide_total(model, [], [])
+        self.assertEqual(unsupported["main_direction"], "观望")
+        stacked = project_matchup(
+            {"avg_possessions": 100, "ortg": 110, "drtg": 110},
+            {"avg_possessions": 100, "ortg": 110, "drtg": 110},
+            {},
+            {},
+            {"skeleton": [
+                {"player": "Backup Center", "position": "C", "is_out": True, "starter": False},
+                {"player": "Starter Center", "position": "C", "is_out": True, "starter": True},
+            ]},
+            {"skeleton": []},
+            {"total_close": 220.5, "spread_home_close": 0},
+        )
+        self.assertAlmostEqual(stacked["away_pts"] + 3.0 + 1.25, 110.0)
 
     def test_interior_core_out_requires_center(self):
         group = {"skeleton": [{"position": "G", "is_out": True}], "rotation": [{"position": "C", "is_out": True}]}

@@ -113,7 +113,11 @@ function renderDetail(game) {
 }
 
 function gameHint(game) {
-  if (game.state === "pre" && game.pregame && game.pregame.main_direction) return ` · ${game.pregame.main_direction}`;
+  if (game.state === "pre" && game.pregame && game.pregame.main_direction) {
+    const edge = (game.pregame.model || {}).total_edge;
+    const edgeText = edge === null || edge === undefined ? "" : ` ${edge > 0 ? "+" : ""}${Number(edge).toFixed(1)}`;
+    return ` · ${game.pregame.main_direction}${edgeText}`;
+  }
   if (game.state === "in" && game.live && game.live.action) return ` · ${game.live.action}`;
   if (game.completed && game.review && game.review.result) return ` · 复盘 ${game.review.result}`;
   return "";
@@ -131,14 +135,22 @@ function renderPregame(pregame, game) {
   const risks = (pregame.risks || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("") || "<li>风险缺失</li>";
   const missing = (pregame.missing || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("") || "<li>无</li>";
   const odds = pregame.odds || {};
+  const model = pregame.model || {};
   const condition = pregame.condition ? `<p class="muted">触发条件：${escapeHtml(pregame.condition)}</p>` : "";
   return `
     <h2>赛前判断</h2>
     <div class="verdict">
       <strong>${escapeHtml(pregame.main_direction || "观望")}</strong>
-      <span>置信度 ${escapeHtml(pregame.confidence || "低")} · 建议 ${escapeHtml(pregame.action || "观望")}</span>
+      <span>置信度 ${escapeHtml(pregame.confidence || "低")} · 建议 ${escapeHtml(pregame.action || "观望")} · 胜负侧 ${escapeHtml(pregame.side_view || model.side_view || "观望")}</span>
     </div>
     ${condition}
+    <table>
+      <thead><tr><th>我们的判断</th><th>模型</th><th>盘口对照</th><th>差值</th></tr></thead>
+      <tbody>
+        <tr><td>预期总分</td><td>${formatLine(model.model_total)}</td><td>${formatLine(model.market_total)}</td><td>${formatLine(model.total_edge)}</td></tr>
+        <tr><td>预期主队分差</td><td>${formatLine(model.model_margin_home)}</td><td>${formatLine(model.market_spread_home)}</td><td>${formatLine(model.spread_edge)}</td></tr>
+      </tbody>
+    </table>
     <table>
       <thead><tr><th>项目</th><th>${escapeHtml(away.name || "客队")}</th><th>${escapeHtml(home.name || "主队")}</th></tr></thead>
       <tbody>

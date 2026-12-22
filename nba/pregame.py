@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from nba.collect import BASE, SLATE_TZ, fetch_json
+from nba.model import decide_total, project_matchup
 
 RECENT_LIMIT = 10
 PACE_FAST_RANK = 10
@@ -518,26 +519,23 @@ def evaluate_game(
         warnings.append("R18 观察池：进攻倒数前5遇高总分盘口，降置信度")
     if rim_protector_questionable(away_class, leaders.get(game["away"]["name"], {})) or rim_protector_questionable(home_class, leaders.get(game["home"]["name"], {})):
         warnings.append("R19 观察池：首发中锋/护框核心出战成疑，官宣前只给条件单")
-    if odds["total_close"] is None:
-        main_direction = "观望"
-        action = "观望"
-        confidence = "低"
-    elif len(over_switches) >= 2 and len(under_switches) >= 2:
-        main_direction = "观望"
-        action = "观望"
-        confidence = "低"
-    elif len(over_switches) >= 2:
-        main_direction = "大球"
-        action = "轻仓"
-        confidence = "中"
-    elif len(under_switches) >= 2:
-        main_direction = "小球"
-        action = "轻仓"
-        confidence = "中"
-    else:
-        main_direction = "观望"
-        action = "观望"
-        confidence = "低"
+    model = project_matchup(
+        away,
+        home,
+        away_rest,
+        home_rest,
+        away_class,
+        home_class,
+        odds,
+        leaders.get(game["away"]["name"], {}),
+        leaders.get(game["home"]["name"], {}),
+        roster_experience(str((game.get("away") or {}).get("id") or "")),
+        roster_experience(str((game.get("home") or {}).get("id") or "")),
+    )
+    decision = decide_total(model, over_switches, under_switches)
+    main_direction = decision["main_direction"]
+    action = decision["action"]
+    confidence = decision["confidence"]
     if any("R19" in item for item in warnings) and action == "轻仓":
         action = "条件单"
     if any("R18" in item for item in warnings) and confidence == "中":
@@ -550,6 +548,9 @@ def evaluate_game(
     else:
         condition = ""
     reasons = []
+    if decision.get("why"):
+        reasons.append(decision["why"])
+    reasons.extend(model.get("notes") or [])
     if away.get("ortg") is not None and home.get("ortg") is not None:
         reasons.append(
             f"{game['away']['name']} 近{away.get('box_games') or 0}场估算 ORtg {away['ortg']:.1f}/DRtg {away['drtg']:.1f}，"
@@ -584,6 +585,8 @@ def evaluate_game(
         "reasons": reasons,
         "risks": risks,
         "odds": odds,
+        "model": model,
+        "side_view": model.get("side_view"),
         "teams": {
             "away": summarize_team(away, away_rest, away_class, away_over),
             "home": summarize_team(home, home_rest, home_class, home_over),
@@ -643,6 +646,7 @@ def league_teams() -> list[dict[str, str]]:
 
 _METRICS_CACHE: dict[str, Any] = {"at": None, "teams": {}}
 _ROSTER_CACHE: dict[str, dict[str, str]] = {}
+_ROSTER_EXPERIENCE: dict[str, dict[str, int]] = {}
 METRICS_CACHE_SECONDS = 600
 
 
@@ -663,13 +667,23 @@ def roster_positions(team_id: str) -> dict[str, str]:
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         return {}
     positions: dict[str, str] = {}
+    experience: dict[str, int] = {}
     for athlete in payload.get("athletes") or []:
         name = athlete.get("displayName")
         abbr = ((athlete.get("position") or {}).get("abbreviation")) or ""
         if name and abbr:
             positions[str(name)] = str(abbr)
+        years = (athlete.get("experience") or {}).get("years")
+        if name and years is not None:
+            experience[str(name)] = int(years)
     _ROSTER_CACHE[team_id] = positions
+    _ROSTER_EXPERIENCE[team_id] = experience
     return positions
+
+
+def roster_experience(team_id: str) -> dict[str, int]:
+    roster_positions(team_id)
+    return dict(_ROSTER_EXPERIENCE.get(team_id) or {})
 
 
 def cached_metrics_ready(as_of: datetime) -> dict[str, dict[str, Any]] | None:
