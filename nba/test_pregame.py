@@ -6,7 +6,9 @@ from nba.pregame import (
     classify_skeleton,
     estimate_possessions,
     evaluate_game,
+    in_bottom,
     interior_core_out,
+    is_unavailable,
     over_rate,
     parse_line,
     parse_made_attempted,
@@ -71,6 +73,30 @@ class PregameTests(unittest.TestCase):
         self.assertEqual(odds["spread_home_close"], -1.5)
         self.assertEqual(odds["total_open"], 218.5)
         self.assertEqual(odds["total_close"], 221.5)
+
+    def test_pickem_zero_is_kept(self):
+        odds = parse_odds({"pickcenter": [{"pointSpread": {"home": {"close": {"line": "0"}}}}]})
+        self.assertEqual(odds["spread_home_close"], 0.0)
+
+    def test_missing_rank_does_not_count_as_worst(self):
+        self.assertFalse(in_bottom({}, "drtg", 5))
+        self.assertFalse(in_bottom({"drtg_rank": 28, "drtg_rank_pool": 20}, "drtg", 5))
+        self.assertTrue(in_bottom({"drtg_rank": 28, "drtg_rank_pool": 30}, "drtg", 5))
+
+    def test_injured_reserve_counts_as_out(self):
+        self.assertTrue(is_unavailable("injured reserve", ""))
+        self.assertTrue(is_unavailable("suspension", ""))
+
+    def test_three_in_four_uses_three_day_lookback(self):
+        recent = {
+            "last_game_date": "2026-12-21T00:00:00+00:00",
+            "games": [
+                {"date": "2026-12-18T00:00:00+00:00"},
+                {"date": "2026-12-21T00:00:00+00:00"},
+            ],
+        }
+        tipoff = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
+        self.assertFalse(rest_info(recent, tipoff)["three_in_four"])
 
     def test_missing_total_keeps_watch(self):
         game = {

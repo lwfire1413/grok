@@ -55,6 +55,7 @@ def snapshot() -> dict:
                 "source": (_state.get("official_injuries") or {}).get("source"),
                 "error": (_state.get("official_injuries") or {}).get("error"),
             },
+            "pregame_error": (_state.get("pregame") or {}).get("error"),
             "games": [
                 {
                     **{k: v for k, v in game.items() if k not in ("box", "injuries")},
@@ -104,6 +105,7 @@ def game_detail(game_id: str) -> dict | None:
                     **game,
                     "injuries": injuries,
                     "pregame": pregame_games.get(str(game_id)),
+                    "pregame_error": (_state.get("pregame") or {}).get("error"),
                     "live": live_games.get(str(game_id)),
                     "review": ledger_games.get(str(game_id)),
                     "odds_history": odds_history.get(str(game_id)) or [],
@@ -130,6 +132,10 @@ def refresh() -> None:
                 _state["status"] = "error"
                 _state["errors"] = [{"error": str(exc)}]
             raise
+        with _lock:
+            _state["fetched_at"] = slate["fetched_at"]
+            _state["errors"] = list(slate["errors"])
+            _state["games"] = slate["games"]
         try:
             official = fetch_official_injuries()
         except Exception as exc:

@@ -117,7 +117,8 @@ function gameHint(game) {
 
 function renderPregame(pregame, game) {
   if (!pregame) {
-    return `<h2>赛前判断</h2><p class="empty">赛前判断未生成。</p>`;
+    const reason = game.pregame_error ? `赛前判断未生成：${game.pregame_error}` : "赛前判断未生成。";
+    return `<h2>赛前判断</h2><p class="empty">${escapeHtml(reason)}</p>`;
   }
   const teams = pregame.teams || {};
   const away = teams.away || {};
@@ -147,6 +148,10 @@ function renderPregame(pregame, game) {
     <p class="muted">公开盘口：总分 ${formatLine(odds.total_open)} → ${formatLine(odds.total_close)}，主队让分 ${formatLine(odds.spread_home_open)} → ${formatLine(odds.spread_home_close)}（${escapeHtml(odds.provider || "缺失")}）</p>
     <p class="muted">盘口快照 ${escapeHtml(String((game.odds_move || {}).snapshots || 0))} 次，跟踪变化 ${formatLine((game.odds_move || {}).total_delta)}</p>
     <p class="muted">官方伤病：${escapeHtml(((game.official_injuries || {}).ok ? "已复核 " + ((game.official_injuries || {}).report_time || "") : ((game.official_injuries || {}).error || "未取到")))}</p>
+    <h3>大球开关</h3>
+    <ul>${(pregame.over_switches || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("") || "<li>未触发</li>"}</ul>
+    <h3>小球开关</h3>
+    <ul>${(pregame.under_switches || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("") || "<li>未触发</li>"}</ul>
     <h3>核心理由</h3>
     <ul>${reasons}</ul>
     <h3>风险推翻点</h3>

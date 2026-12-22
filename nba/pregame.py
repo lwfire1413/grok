@@ -76,11 +76,19 @@ def parse_odds(summary: dict[str, Any]) -> dict[str, Any]:
     return {
         "provider": ((pick.get("provider") or {}).get("name")) or "缺失",
         "spread_home_open": parse_line((home_spread.get("open") or {}).get("line")),
-        "spread_home_close": parse_line((home_spread.get("close") or {}).get("line") or pick.get("spread")),
+        "spread_home_close": parse_line(
+            (home_spread.get("close") or {}).get("line")
+            if (home_spread.get("close") or {}).get("line") is not None
+            else pick.get("spread")
+        ),
         "spread_away_open": parse_line((away_spread.get("open") or {}).get("line")),
         "spread_away_close": parse_line((away_spread.get("close") or {}).get("line")),
         "total_open": parse_line((over.get("open") or {}).get("line")),
-        "total_close": parse_line((over.get("close") or {}).get("line") or pick.get("overUnder")),
+        "total_close": parse_line(
+            (over.get("close") or {}).get("line")
+            if (over.get("close") or {}).get("line") is not None
+            else pick.get("overUnder")
+        ),
         "over_open_odds": american_to_decimal((over.get("open") or {}).get("odds")),
         "over_close_odds": american_to_decimal((over.get("close") or {}).get("odds") or pick.get("overOdds")),
         "under_open_odds": american_to_decimal((under.get("open") or {}).get("odds")),
@@ -298,6 +306,7 @@ def rank_metrics(teams: list[dict[str, Any]]) -> None:
         valid.sort(key=lambda team: team[key], reverse=reverse)
         for index, team in enumerate(valid, start=1):
             team[f"{key}_rank"] = index
+            team[f"{key}_rank_pool"] = len(valid)
     rank("avg_possessions", True)
     rank("ortg", True)
     rank("drtg", False)
@@ -314,13 +323,41 @@ def rest_info(team_recent: dict[str, Any], tipoff: datetime) -> dict[str, Any]:
     rest_days = (tipoff_day - last_day).days - 1
     games = team_recent.get("games") or []
     recent_dates = [datetime.fromisoformat(game["date"]).astimezone(SLATE_TZ).date() for game in games]
-    window_start = tipoff_day - timedelta(days=4)
+    window_start = tipoff_day - timedelta(days=3)
     played_in_window = sum(1 for day in recent_dates if window_start <= day < tipoff_day)
     return {
         "rest_days": rest_days,
         "b2b": rest_days == 0,
         "three_in_four": played_in_window >= 2,
     }
+
+
+def is_unavailable(status: str, fantasy: str) -> bool:
+    text = f"{status} {fantasy}".lower()
+    return any(token in text for token in ("out", "injured reserve", "suspension", "suspended"))
+
+
+def rank_ready(team: dict[str, Any], key: str) -> bool:
+    return team.get(f"{key}_rank") is not None and (team.get(f"{key}_rank_pool") or 0) >= 25
+
+
+def in_top(team: dict[str, Any], key: str, n: int) -> bool:
+    return rank_ready(team, key) and team[f"{key}_rank"] <= n
+
+
+def in_bottom(team: dict[str, Any], key: str, n: int) -> bool:
+    if not rank_ready(team, key):
+        return False
+    return team[f"{key}_rank"] >= team[f"{key}_rank_pool"] - n + 1
+
+
+def rim_protector_questionable(group: dict[str, list[dict[str, Any]]], leaders: dict[str, str]) -> bool:
+    for item in (group.get("skeleton") or []) + (group.get("rotation") or []):
+        if not item.get("is_questionable") or item.get("position") != "C":
+            continue
+        if item.get("starter") or item.get("player") == leaders.get("leading_rebounder"):
+            return True
+    return False
 
 
 def interior_core_out(group: dict[str, list[dict[str, Any]]]) -> bool:
@@ -347,7 +384,8 @@ def classify_skeleton(injuries: list[dict[str, Any]], leaders: dict[str, str], p
             **item,
             "is_skeleton": is_skeleton,
             "is_questionable": "day-to-day" in status or "gtd" in fantasy or "questionable" in status or "questionable" in fantasy,
-            "is_out": "out" in status or "out" in fantasy,
+            "is_out": is_unavailable(status, fantasy),
+            "starter": bool(player.get("starter")),
         })
     return {"skeleton": skeleton, "rotation": rotation}
 
@@ -439,27 +477,27 @@ def evaluate_game(
     under_switches = []
     if interior_core_out(away_class) and interior_core_out(home_class):
         over_switches.append("双方内线核心缺阵")
-    if (away.get("drtg_rank") or 99) >= EFF_BOTTOM_RANK or (home.get("drtg_rank") or 99) >= EFF_BOTTOM_RANK:
+    if in_bottom(away, "drtg", 5) or in_bottom(home, "drtg", 5):
         over_switches.append("一方防守效率倒数前5")
-    if (away.get("avg_possessions_rank") or 99) <= PACE_FAST_RANK and (home.get("avg_possessions_rank") or 99) <= PACE_FAST_RANK:
+    if in_top(away, "avg_possessions", 10) and in_top(home, "avg_possessions", 10):
         over_switches.append("双方节奏联盟前10")
     if (away_over is not None and away_over >= 0.7) or (home_over is not None and home_over >= 0.7):
         over_switches.append("一方近期大球率达到70%")
     if odds["total_open"] is not None and odds["total_close"] is not None and odds["total_close"] - odds["total_open"] >= 1.5:
         over_switches.append("总分盘口明显上移")
-    if (away.get("ortg_rank") or 99) >= EFF_BACK_RANK and (home.get("ortg_rank") or 99) >= EFF_BACK_RANK:
+    if in_bottom(away, "ortg", 10) and in_bottom(home, "ortg", 10):
         if any(item.get("is_out") and item.get("position") == "G" for item in away_class["skeleton"] + home_class["skeleton"]):
             under_switches.append("双方进攻后段且核心后卫缺阵")
-    if (away.get("avg_possessions_rank") or 0) >= PACE_SLOW_RANK and (home.get("avg_possessions_rank") or 0) >= PACE_SLOW_RANK:
+    if in_bottom(away, "avg_possessions", 10) and in_bottom(home, "avg_possessions", 10):
         under_switches.append("双方节奏联盟后10")
-    if ((away.get("drtg_rank") or 99) <= EFF_TOP_RANK and any(item.get("is_out") for item in home_class["skeleton"])) or ((home.get("drtg_rank") or 99) <= EFF_TOP_RANK and any(item.get("is_out") for item in away_class["skeleton"])):
+    if (in_top(away, "drtg", 5) and any(item.get("is_out") for item in home_class["skeleton"])) or (in_top(home, "drtg", 5) and any(item.get("is_out") for item in away_class["skeleton"])):
         under_switches.append("一方防守前5且对手骨架缺阵")
     if odds["under_close_odds"] is not None and odds["under_close_odds"] <= 1.50:
         under_switches.append("小球水位异常低")
     warnings = []
-    if odds["total_close"] is not None and odds["total_close"] >= 232.5 and ((away.get("ortg_rank") or 99) >= EFF_BOTTOM_RANK or (home.get("ortg_rank") or 99) >= EFF_BOTTOM_RANK):
+    if odds["total_close"] is not None and odds["total_close"] >= 232.5 and (in_bottom(away, "ortg", 5) or in_bottom(home, "ortg", 5)):
         warnings.append("R18 观察池：进攻倒数前5遇高总分盘口，降置信度")
-    if any(item.get("is_questionable") and item.get("position") == "C" for item in away_class["skeleton"] + home_class["skeleton"]):
+    if rim_protector_questionable(away_class, leaders.get(game["away"]["name"], {})) or rim_protector_questionable(home_class, leaders.get(game["home"]["name"], {})):
         warnings.append("R19 观察池：首发中锋/护框核心出战成疑，官宣前只给条件单")
     if odds["total_close"] is None:
         main_direction = "观望"
@@ -486,12 +524,18 @@ def evaluate_game(
     if any("R18" in item for item in warnings) and confidence == "中":
         confidence = "低"
     if action == "条件单":
-        condition = "赛前30-60分钟确认护框中锋出战，且总分盘口未逆势拉升≥2分"
+        if main_direction == "大球":
+            condition = "赛前30-60分钟确认护框中锋出战，且总分盘口未逆势下调≥2分"
+        else:
+            condition = "赛前30-60分钟确认护框中锋出战，且总分盘口未逆势上调≥2分"
     else:
         condition = ""
     reasons = []
     if away.get("ortg") is not None and home.get("ortg") is not None:
-        reasons.append(f"近{away.get('box_games') or 0}场估算：{game['away']['name']} ORtg {away['ortg']:.1f}/DRtg {away['drtg']:.1f}，{game['home']['name']} ORtg {home['ortg']:.1f}/DRtg {home['drtg']:.1f}")
+        reasons.append(
+            f"{game['away']['name']} 近{away.get('box_games') or 0}场估算 ORtg {away['ortg']:.1f}/DRtg {away['drtg']:.1f}，"
+            f"{game['home']['name']} 近{home.get('box_games') or 0}场估算 ORtg {home['ortg']:.1f}/DRtg {home['drtg']:.1f}"
+        )
     if odds["total_open"] is not None and odds["total_close"] is not None:
         reasons.append(f"公开总分盘口 {odds['total_open']:.1f} → {odds['total_close']:.1f}（{odds['provider']}）")
     if away_class["skeleton"] or home_class["skeleton"]:
@@ -578,9 +622,14 @@ def league_teams() -> list[dict[str, str]]:
     return teams
 
 
-def build_pregame(games: list[dict[str, Any]], official: dict[str, Any] | None = None) -> dict[str, Any]:
-    upcoming = [game for game in games if game.get("state") == "pre" and game.get("tipoff")]
-    as_of = min((datetime.fromisoformat(game["tipoff"].replace("Z", "+00:00")) for game in upcoming), default=datetime.now(timezone.utc))
+_METRICS_CACHE: dict[str, Any] = {"at": None, "teams": {}}
+METRICS_CACHE_SECONDS = 600
+
+
+def league_metrics(as_of: datetime) -> dict[str, dict[str, Any]]:
+    cached_at = _METRICS_CACHE.get("at")
+    if cached_at and (as_of - cached_at).total_seconds() < METRICS_CACHE_SECONDS and _METRICS_CACHE.get("teams"):
+        return _METRICS_CACHE["teams"]
     team_metrics: dict[str, dict[str, Any]] = {}
     teams = league_teams()
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -592,6 +641,17 @@ def build_pregame(games: list[dict[str, Any]], official: dict[str, Any] | None =
             team_id = futures[future]
             team_metrics[team_id] = future.result()
     rank_metrics(list(team_metrics.values()))
+    _METRICS_CACHE["at"] = as_of
+    _METRICS_CACHE["teams"] = team_metrics
+    return team_metrics
+
+
+def build_pregame(games: list[dict[str, Any]], official: dict[str, Any] | None = None) -> dict[str, Any]:
+    upcoming = [game for game in games if game.get("state") == "pre" and game.get("tipoff")]
+    if not upcoming:
+        return {"generated_at": datetime.now(timezone.utc).isoformat(), "games": {}}
+    as_of = datetime.now(timezone.utc)
+    team_metrics = league_metrics(as_of)
     results = {}
     for game in upcoming:
         try:
