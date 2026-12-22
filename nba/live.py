@@ -68,13 +68,14 @@ def evaluate_live(game: dict[str, Any], locked: dict[str, Any] | None = None) ->
     home_score = number((game.get("home") or {}).get("score"))
     total = None if away_score is None or home_score is None else away_score + home_score
     margin = None if away_score is None or home_score is None else abs(away_score - home_score)
-    point = checkpoint(game)
+    finished = game.get("state") == "post" or bool(game.get("completed"))
+    point = "完场" if finished else checkpoint(game)
     signals = []
     risks = []
-    action = "继续观察"
+    action = "复盘" if finished else "继续观察"
     half = half_total(game)
     line = ((locked or {}).get("odds") or {}).get("total_close")
-    if point in {"半场", "第三节", "第四节", "加时1", "加时2"} and half is not None:
+    if not finished and point in {"半场", "第三节", "第四节", "加时1", "加时2"} and half is not None:
         hot_half = line is not None and half > (float(line) / 2)
         cold_shooting = (
             away_fg is not None and home_fg is not None and away_fg < 43 and home_fg < 43
@@ -84,7 +85,7 @@ def evaluate_live(game: dict[str, Any], locked: dict[str, Any] | None = None) ->
         if hot_half and cold_shooting and many_tov:
             signals.append("R13 半场虚火：半场分高但命中率和失误不支持继续追大")
             action = "不追大"
-    if point == "第四节" and margin is not None and margin <= 8:
+    if not finished and point == "第四节" and margin is not None and margin <= 8:
         locked_teams = ((locked or {}).get("teams") or {})
         skeleton_pg_out = False
         for side in ("away", "home"):
@@ -99,11 +100,11 @@ def evaluate_live(game: dict[str, Any], locked: dict[str, Any] | None = None) ->
     if direction == "大球" and any("R13" in item for item in signals):
         invalidated = True
         risks.append("赛前大球逻辑被半场虚火证伪")
-    if direction == "小球" and total is not None and line is not None and total > float(line) + 8 and point in {"第三节", "第四节"}:
+    if not finished and direction == "小球" and total is not None and line is not None and total > float(line) + 8 and point in {"第三节", "第四节"}:
         invalidated = True
         risks.append("赛前小球方向已被当前总分明显甩开")
     if not signals:
-        signals.append(f"{point}暂无强制修正信号")
+        signals.append("比赛已结束，赛中信号停止" if finished else f"{point}暂无强制修正信号")
     return {
         "checkpoint": point,
         "away_score": away_score,

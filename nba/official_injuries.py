@@ -113,7 +113,8 @@ def parse_words(pages: list[list[dict[str, Any]]]) -> list[dict[str, str]]:
                 }
                 pending_reason = ""
             elif reason and not player:
-                starts_new = reason.startswith("Injury/Illness") or reason.startswith("GLeague")
+                compact_reason = reason.replace(" ", "")
+                starts_new = compact_reason.startswith("Injury/Illness") or compact_reason.startswith("GLeague")
                 if starts_new:
                     if pending and pending.get("reason"):
                         flush()

@@ -48,6 +48,13 @@ def settle_direction(direction: str | None, total: float | None, line: float | N
     return "对" if total < line else "错"
 
 
+def lockable(item: dict[str, Any] | None) -> bool:
+    if not item or item.get("state") == "error":
+        return False
+    missing = " ".join(str(part) for part in item.get("missing") or [])
+    return "赛前判断未生成" not in missing
+
+
 def classify_error(game: dict[str, Any], locked: dict[str, Any], result: str) -> str:
     if result != "错":
         return "未错"
@@ -76,13 +83,15 @@ def update_ledger(
     for game in games:
         game_id = str(game.get("id"))
         entry = dict((ledger.get("games") or {}).get(game_id) or {})
-        if game.get("state") == "pre" and pregame_games.get(game_id):
-            entry["locked"] = pregame_games[game_id]
-            entry["locked_at"] = now
+        incoming = pregame_games.get(game_id)
+        if game.get("state") == "pre" and incoming:
+            if lockable(incoming) or not lockable(entry.get("locked")):
+                entry["locked"] = incoming
+                entry["locked_at"] = now
             entry["away"] = (game.get("away") or {}).get("name")
             entry["home"] = (game.get("home") or {}).get("name")
-        if game.get("state") in {"in", "post"} and not entry.get("locked") and pregame_games.get(game_id):
-            entry["locked"] = pregame_games[game_id]
+        if game.get("state") in {"in", "post"} and not lockable(entry.get("locked")) and lockable(incoming):
+            entry["locked"] = incoming
             entry["locked_at"] = now
         if game.get("completed"):
             locked = entry.get("locked") or {}

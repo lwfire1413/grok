@@ -11,10 +11,10 @@ from urllib.parse import urlparse
 
 from nba.collect import collect_slate
 from nba.live import build_live
-from nba.odds_history import movement, record_snapshots
+from nba.odds_history import load_history, movement, record_snapshots
 from nba.official_injuries import fetch_official_injuries, injuries_for_matchup
 from nba.pregame import build_pregame
-from nba.review import update_ledger
+from nba.review import load_ledger, update_ledger
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -100,7 +100,29 @@ def game_detail(game_id: str) -> dict | None:
                             seen.add(str(item.get("player") or "").lower())
                         else:
                             merged.append(item)
+                            seen.add(str(item.get("player") or "").lower())
                     injuries = merged
+                    for row in official_rows:
+                        player = str(row.get("player") or "")
+                        if not player or player.lower() in seen:
+                            continue
+                        team_label = str(row.get("team") or "")
+                        compact = team_label.replace(" ", "").lower()
+                        away_name = str((game.get("away") or {}).get("name") or "")
+                        home_name = str((game.get("home") or {}).get("name") or "")
+                        if compact and compact in away_name.replace(" ", "").lower():
+                            team_label = away_name
+                        elif compact and compact in home_name.replace(" ", "").lower():
+                            team_label = home_name
+                        injuries.append({
+                            "team": team_label,
+                            "player": player,
+                            "status": row.get("status") or "未知",
+                            "reason": row.get("reason") or "未注明",
+                            "updated": "",
+                            "source": "NBA official injury report",
+                        })
+                        seen.add(player.lower())
                 return {
                     **game,
                     "injuries": injuries,
@@ -147,9 +169,14 @@ def refresh() -> None:
         try:
             odds_history = record_snapshots(pregame.get("games") or {}, slate["fetched_at"])
         except Exception:
-            odds_history = {}
+            with _lock:
+                odds_history = dict(_state.get("odds_history") or {})
+            if not odds_history:
+                odds_history = load_history()
+        persisted = load_ledger()
         with _lock:
-            ledger_preview = (_state.get("ledger") or {}).get("games") or {}
+            memory_games = (_state.get("ledger") or {}).get("games") or {}
+        ledger_preview = {**(persisted.get("games") or {}), **memory_games}
         locked = {
             game_id: (entry or {}).get("locked")
             for game_id, entry in ledger_preview.items()
@@ -164,7 +191,11 @@ def refresh() -> None:
         try:
             ledger = update_ledger(slate["games"], pregame.get("games") or {}, live)
         except Exception as exc:
-            ledger = {"games": {}, "error": str(exc)}
+            ledger = load_ledger()
+            if not (ledger.get("games") or {}):
+                with _lock:
+                    ledger = dict(_state.get("ledger") or {"games": {}})
+            ledger["error"] = str(exc)
         with _lock:
             _state["status"] = "ready"
             _state["fetched_at"] = slate["fetched_at"]

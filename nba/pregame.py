@@ -373,6 +373,8 @@ def classify_skeleton(injuries: list[dict[str, Any]], leaders: dict[str, str], p
         status = (item.get("status") or "").lower()
         fantasy = (item.get("fantasy_status") or "").lower()
         player = players.get(name) or {}
+        if not position:
+            position = player.get("position") or ""
         is_leader = name in {leaders.get("leading_scorer"), leaders.get("leading_playmaker"), leaders.get("leading_rebounder")}
         is_skeleton = (
             is_leader
@@ -382,6 +384,7 @@ def classify_skeleton(injuries: list[dict[str, Any]], leaders: dict[str, str], p
         target = skeleton if is_skeleton else rotation
         target.append({
             **item,
+            "position": position,
             "is_skeleton": is_skeleton,
             "is_questionable": "day-to-day" in status or "gtd" in fantasy or "questionable" in status or "questionable" in fantasy,
             "is_out": is_unavailable(status, fantasy),
@@ -402,6 +405,7 @@ def overlay_official_injuries(
     official_rows: list[dict[str, str]],
     away_name: str,
     home_name: str,
+    positions: dict[str, str] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     if not official_rows:
         return injuries
@@ -437,9 +441,10 @@ def overlay_official_injuries(
             target = home_name
         if not target:
             continue
+        known_positions = positions or {}
         merged.setdefault(target, []).append({
             "player": player,
-            "position": "",
+            "position": known_positions.get(player) or "",
             "status": row.get("status") or "未知",
             "fantasy_status": row.get("status") or "",
             "reason": row.get("reason") or "未注明",
@@ -458,13 +463,26 @@ def evaluate_game(
 ) -> dict[str, Any]:
     odds = parse_odds(summary)
     leaders = parse_leaders(summary)
+    players = player_map(summary)
+    positions = {
+        name: str(info.get("position") or "")
+        for name, info in players.items()
+        if info.get("position")
+    }
+    positions.update(roster_positions(str((game.get("away") or {}).get("id") or "")))
+    positions.update(roster_positions(str((game.get("home") or {}).get("id") or "")))
+    parsed_injuries = parse_injury_details(summary)
+    for rows in parsed_injuries.values():
+        for item in rows:
+            if item.get("player") and item.get("position"):
+                positions[str(item["player"])] = str(item["position"])
     injuries = overlay_official_injuries(
-        parse_injury_details(summary),
+        parsed_injuries,
         official_rows or [],
         game["away"]["name"],
         game["home"]["name"],
+        positions,
     )
-    players = player_map(summary)
     away_rest = rest_info(away, datetime.fromisoformat(game["tipoff"].replace("Z", "+00:00")))
     home_rest = rest_info(home, datetime.fromisoformat(game["tipoff"].replace("Z", "+00:00")))
     away_class = classify_skeleton(injuries.get(game["away"]["name"], []), leaders.get(game["away"]["name"], {}), players)
@@ -623,26 +641,63 @@ def league_teams() -> list[dict[str, str]]:
 
 
 _METRICS_CACHE: dict[str, Any] = {"at": None, "teams": {}}
+_ROSTER_CACHE: dict[str, dict[str, str]] = {}
 METRICS_CACHE_SECONDS = 600
+
+
+def metrics_incomplete(team: dict[str, Any]) -> bool:
+    if team.get("error"):
+        return True
+    return bool(team.get("games_played")) and not team.get("box_games")
+
+
+def roster_positions(team_id: str) -> dict[str, str]:
+    if not team_id:
+        return {}
+    cached = _ROSTER_CACHE.get(team_id)
+    if cached is not None:
+        return cached
+    try:
+        payload = fetch_json(f"{BASE}/teams/{team_id}/roster")
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return {}
+    positions: dict[str, str] = {}
+    for athlete in payload.get("athletes") or []:
+        name = athlete.get("displayName")
+        abbr = ((athlete.get("position") or {}).get("abbreviation")) or ""
+        if name and abbr:
+            positions[str(name)] = str(abbr)
+    _ROSTER_CACHE[team_id] = positions
+    return positions
 
 
 def league_metrics(as_of: datetime) -> dict[str, dict[str, Any]]:
     cached_at = _METRICS_CACHE.get("at")
-    if cached_at and (as_of - cached_at).total_seconds() < METRICS_CACHE_SECONDS and _METRICS_CACHE.get("teams"):
-        return _METRICS_CACHE["teams"]
-    team_metrics: dict[str, dict[str, Any]] = {}
+    cached = dict(_METRICS_CACHE.get("teams") or {})
+    cache_fresh = bool(cached_at and (as_of - cached_at).total_seconds() < METRICS_CACHE_SECONDS)
     teams = league_teams()
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        futures = {
-            pool.submit(attach_box_metrics, recent_metrics(team["id"], team["name"], as_of)): team["id"]
-            for team in teams
-        }
-        for future in as_completed(futures):
-            team_id = futures[future]
-            team_metrics[team_id] = future.result()
+    team_metrics: dict[str, dict[str, Any]] = {}
+    pending = []
+    for team in teams:
+        cached_team = cached.get(team["id"])
+        if cache_fresh and cached_team and not metrics_incomplete(cached_team):
+            team_metrics[team["id"]] = cached_team
+        else:
+            pending.append(team)
+    if pending:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futures = {
+                pool.submit(attach_box_metrics, recent_metrics(team["id"], team["name"], as_of)): team["id"]
+                for team in pending
+            }
+            for future in as_completed(futures):
+                team_id = futures[future]
+                team_metrics[team_id] = future.result()
     rank_metrics(list(team_metrics.values()))
-    _METRICS_CACHE["at"] = as_of
-    _METRICS_CACHE["teams"] = team_metrics
+    complete = {team_id: team for team_id, team in team_metrics.items() if not metrics_incomplete(team)}
+    _METRICS_CACHE["teams"] = complete
+    if complete:
+        _METRICS_CACHE["at"] = as_of
     return team_metrics
 
 

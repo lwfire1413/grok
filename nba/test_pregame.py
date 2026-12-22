@@ -9,6 +9,7 @@ from nba.pregame import (
     in_bottom,
     interior_core_out,
     is_unavailable,
+    metrics_incomplete,
     over_rate,
     parse_line,
     parse_made_attempted,
@@ -110,6 +111,11 @@ class PregameTests(unittest.TestCase):
         self.assertEqual(result["main_direction"], "观望")
         self.assertEqual(result["action"], "观望")
         self.assertTrue(any("盘口缺失" in item for item in result["risks"]))
+
+    def test_failed_metrics_are_incomplete(self):
+        self.assertTrue(metrics_incomplete({"error": "timeout"}))
+        self.assertTrue(metrics_incomplete({"games_played": 10, "box_games": 0}))
+        self.assertFalse(metrics_incomplete({"games_played": 10, "box_games": 8, "ortg": 110}))
 
     def test_interior_core_out_requires_center(self):
         group = {"skeleton": [{"position": "G", "is_out": True}], "rotation": [{"position": "C", "is_out": True}]}

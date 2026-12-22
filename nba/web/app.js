@@ -78,9 +78,12 @@ function renderDetail(game) {
     : Array.from({ length: quarterRows }, (_, index) =>
       `<tr><td>${periodLabel(index + 1)}</td><td>${escapeHtml((away.periods || [])[index] || "-")}</td><td>${escapeHtml((home.periods || [])[index] || "-")}</td></tr>`
     ).join("") || `<tr><td colspan="3">节次得分缺失</td></tr>`;
-  const injuries = (game.injuries || []).map((item) =>
-    `<li>${escapeHtml(item.team)} · ${escapeHtml(item.player)} · ${escapeHtml(item.status)} · ${escapeHtml(item.reason)} · ${escapeHtml(formatTime(item.updated))}</li>`
-  ).join("") || "<li>伤病名单缺失或为空</li>";
+  const injuries = (game.injuries || []).map((item) => {
+    const stamp = item.updated
+      ? formatTime(item.updated)
+      : ((game.official_injuries || {}).report_time || "官方报告未给更新时间");
+    return `<li>${escapeHtml(item.team)} · ${escapeHtml(item.player)} · ${escapeHtml(item.status)} · ${escapeHtml(item.reason)} · ${escapeHtml(stamp)}</li>`;
+  }).join("") || "<li>伤病名单缺失或为空</li>";
   const missing = (game.missing || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
   const pregameHtml = game.state === "pre" ? renderPregame(pregame, game) : "";
   const liveHtml = game.state === "in" ? renderLive(live) : "";
