@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from nba.collect import collect_slate
+from nba.pregame import build_pregame
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -25,18 +26,23 @@ _state: dict = {
     "fetched_at": None,
     "errors": [],
     "games": [],
+    "pregame": {"generated_at": None, "games": {}},
 }
 
 
 def snapshot() -> dict:
     with _lock:
+        pregame_games = (_state.get("pregame") or {}).get("games") or {}
         return {
             "status": _state["status"],
             "fetched_at": _state["fetched_at"],
             "errors": list(_state["errors"]),
             "game_count": len(_state["games"]),
             "games": [
-                {k: v for k, v in game.items() if k not in ("box", "injuries")}
+                {
+                    **{k: v for k, v in game.items() if k not in ("box", "injuries")},
+                    "pregame": pregame_games.get(str(game.get("id"))),
+                }
                 for game in _state["games"]
             ],
         }
@@ -44,9 +50,10 @@ def snapshot() -> dict:
 
 def game_detail(game_id: str) -> dict | None:
     with _lock:
+        pregame_games = (_state.get("pregame") or {}).get("games") or {}
         for game in _state["games"]:
             if str(game.get("id")) == str(game_id):
-                return game
+                return {**game, "pregame": pregame_games.get(str(game_id))}
     return None
 
 
@@ -62,11 +69,16 @@ def refresh() -> None:
                 _state["status"] = "error"
                 _state["errors"] = [{"error": str(exc)}]
             raise
+        try:
+            pregame = build_pregame(slate["games"])
+        except Exception as exc:
+            pregame = {"generated_at": None, "games": {}, "error": str(exc)}
         with _lock:
             _state["status"] = "ready"
             _state["fetched_at"] = slate["fetched_at"]
             _state["errors"] = list(slate["errors"])
             _state["games"] = slate["games"]
+            _state["pregame"] = pregame
         try:
             persist(slate)
         except Exception as exc:

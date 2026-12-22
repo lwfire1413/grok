@@ -55,7 +55,7 @@ function renderList(games, status) {
     const active = game.id === selectedId ? " active" : "";
     return `<button class="game${active}" data-id="${game.id}">
       <strong>${away.name || ""} ${scoreText(game, away)} : ${scoreText(game, home)} ${home.name || ""}</strong>
-      <span>${stateLabel(game)} · ${formatTime(game.tipoff)}</span>
+      <span>${stateLabel(game)} · ${formatTime(game.tipoff)}${pregameHint(game)}</span>
     </button>`;
   }).join("");
 }
@@ -64,6 +64,7 @@ function renderDetail(game) {
   const home = game.home || {};
   const away = game.away || {};
   const box = game.box || {};
+  const pregame = game.pregame || null;
   const rows = STATS.map(([key, label]) => {
     const left = game.state === "pre" ? "待开赛" : formatStat(key, (box.away || {})[key]);
     const right = game.state === "pre" ? "待开赛" : formatStat(key, (box.home || {})[key]);
@@ -79,9 +80,11 @@ function renderDetail(game) {
     `<li>${escapeHtml(item.team)} · ${escapeHtml(item.player)} · ${escapeHtml(item.status)} · ${escapeHtml(item.reason)} · ${escapeHtml(formatTime(item.updated))}</li>`
   ).join("") || "<li>伤病名单缺失或为空</li>";
   const missing = (game.missing || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+  const pregameHtml = game.state === "pre" ? renderPregame(pregame) : "";
   detailEl.innerHTML = `
     <p class="muted">${escapeHtml(stateLabel(game))} · 来源 ESPN</p>
     <div class="score">${escapeHtml(away.name || "")} ${scoreText(game, away)} : ${scoreText(game, home)} ${escapeHtml(home.name || "")}</div>
+    ${pregameHtml}
     <h2>节次得分</h2>
     <table>
       <thead><tr><th>节次</th><th>${escapeHtml(away.name || "客队")}</th><th>${escapeHtml(home.name || "主队")}</th></tr></thead>
@@ -97,6 +100,76 @@ function renderDetail(game) {
     <h2>缺失</h2>
     <ul>${missing}</ul>
   `;
+}
+
+function pregameHint(game) {
+  const pregame = game.pregame;
+  if (game.state !== "pre" || !pregame || !pregame.main_direction) return "";
+  return ` · ${pregame.main_direction}`;
+}
+
+function renderPregame(pregame) {
+  if (!pregame) {
+    return `<h2>赛前判断</h2><p class="empty">赛前判断未生成。</p>`;
+  }
+  const teams = pregame.teams || {};
+  const away = teams.away || {};
+  const home = teams.home || {};
+  const reasons = (pregame.reasons || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("") || "<li>核心理由缺失</li>";
+  const risks = (pregame.risks || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("") || "<li>风险缺失</li>";
+  const missing = (pregame.missing || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("") || "<li>无</li>";
+  const odds = pregame.odds || {};
+  const condition = pregame.condition ? `<p class="muted">触发条件：${escapeHtml(pregame.condition)}</p>` : "";
+  return `
+    <h2>赛前判断</h2>
+    <div class="verdict">
+      <strong>${escapeHtml(pregame.main_direction || "观望")}</strong>
+      <span>置信度 ${escapeHtml(pregame.confidence || "低")} · 建议 ${escapeHtml(pregame.action || "观望")}</span>
+    </div>
+    ${condition}
+    <table>
+      <thead><tr><th>项目</th><th>${escapeHtml(away.name || "客队")}</th><th>${escapeHtml(home.name || "主队")}</th></tr></thead>
+      <tbody>
+        <tr><td>估算节奏</td><td>${formatNumber(away.avg_possessions)}</td><td>${formatNumber(home.avg_possessions)}</td></tr>
+        <tr><td>估算 ORtg / DRtg</td><td>${formatPair(away.ortg, away.drtg)}</td><td>${formatPair(home.ortg, home.drtg)}</td></tr>
+        <tr><td>净效率</td><td>${formatNumber(away.net_rtg)}</td><td>${formatNumber(home.net_rtg)}</td></tr>
+        <tr><td>近10场大球率</td><td>${formatPercent(away.recent_over_rate)}</td><td>${formatPercent(home.recent_over_rate)}</td></tr>
+        <tr><td>休息</td><td>${formatRest(away)}</td><td>${formatRest(home)}</td></tr>
+      </tbody>
+    </table>
+    <p class="muted">公开盘口：总分 ${formatLine(odds.total_open)} → ${formatLine(odds.total_close)}，主队让分 ${formatLine(odds.spread_home_open)} → ${formatLine(odds.spread_home_close)}（${escapeHtml(odds.provider || "缺失")}）</p>
+    <h3>核心理由</h3>
+    <ul>${reasons}</ul>
+    <h3>风险推翻点</h3>
+    <ul>${risks}</ul>
+    <h3>赛前缺失</h3>
+    <ul>${missing}</ul>
+  `;
+}
+
+function formatNumber(value) {
+  return value === undefined || value === null || Number.isNaN(Number(value)) ? "缺失" : Number(value).toFixed(1);
+}
+
+function formatPair(first, second) {
+  if (first === undefined || first === null || second === undefined || second === null) return "缺失";
+  return `${Number(first).toFixed(1)} / ${Number(second).toFixed(1)}`;
+}
+
+function formatPercent(value) {
+  return value === undefined || value === null ? "缺失" : `${Math.round(Number(value) * 100)}%`;
+}
+
+function formatRest(team) {
+  if (team.rest_days === undefined || team.rest_days === null) return "缺失";
+  const tags = [];
+  if (team.b2b) tags.push("背靠背");
+  if (team.three_in_four) tags.push("四天三赛");
+  return `${team.rest_days}天${tags.length ? " · " + tags.join(" · ") : ""}`;
+}
+
+function formatLine(value) {
+  return value === undefined || value === null ? "缺失" : Number(value).toFixed(1);
 }
 
 function formatTime(value) {

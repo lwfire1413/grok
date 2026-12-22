@@ -28,6 +28,10 @@ button { border: 1px solid var(--line); background: var(--accent); color: #1b140
 table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; }
 th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
 h2 { font-size: 16px; margin: 16px 0 8px; }
+h3 { font-size: 14px; margin: 12px 0 6px; color: var(--muted); }
+.verdict { display: flex; justify-content: space-between; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 8px 0 12px; background: #202a3d; }
+.verdict strong { font-size: 20px; color: var(--accent); }
+.verdict span { color: var(--muted); font-size: 13px; }
 @media (max-width: 860px) {
   .top { flex-direction: column; align-items: flex-start; }
   .meta { text-align: left; }

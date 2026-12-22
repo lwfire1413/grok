@@ -44,7 +44,7 @@ class CollectTests(unittest.TestCase):
     def test_missing_fields_mark_pregame_stats(self):
         missing = missing_fields({"summary_ok": True, "state": "pre", "injuries": [], "box": {}})
         self.assertTrue(any("未开始" in item for item in missing))
-        self.assertTrue(any("盘口" in item for item in missing))
+        self.assertFalse(any("盘口本阶段未接入" in item for item in missing))
 
     def test_date_window_uses_eastern_slate_date(self):
         # 02:00 UTC on Dec 23 is still Dec 22 evening in New York.

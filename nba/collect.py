@@ -165,7 +165,6 @@ def missing_fields(game: dict[str, Any]) -> list[str]:
         if not game.get("injuries"):
             missing.append("伤病名单为空或尚未公布")
         missing.append("比赛未开始，技术统计待开赛后更新")
-        missing.append("盘口本阶段未接入")
         return missing
     for side in ("home", "away"):
         stats = box.get(side) or {}
@@ -173,5 +172,5 @@ def missing_fields(game: dict[str, Any]) -> list[str]:
             missing.append(f"{side} 投篮命中率缺失")
     if not game.get("injuries"):
         missing.append("伤病名单为空")
-    missing.append("盘口本阶段未接入")
+    missing.append("赛中盘口本阶段未接入")
     return missing

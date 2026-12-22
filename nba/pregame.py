@@ -1,0 +1,551 @@
+"""Build pregame judgments from public NBA data."""
+
+from __future__ import annotations
+
+import re
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from nba.collect import BASE, SLATE_TZ, fetch_json
+
+RECENT_LIMIT = 10
+PACE_FAST_RANK = 10
+PACE_SLOW_RANK = 21
+EFF_TOP_RANK = 5
+EFF_BOTTOM_RANK = 26
+EFF_BACK_RANK = 21
+
+
+def parse_clock(value: str | None) -> float | None:
+    if not value:
+        return None
+    match = re.fullmatch(r"(\d+):(\d{2})", value)
+    if not match:
+        return None
+    return int(match.group(1)) + int(match.group(2)) / 60
+
+
+def parse_made_attempted(value: str | None) -> tuple[float, float] | None:
+    if not value:
+        return None
+    match = re.fullmatch(r"(\d+)-(\d+)", value)
+    if not match:
+        return None
+    return float(match.group(1)), float(match.group(2))
+
+
+def parse_line(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    match = re.search(r"[-+]?\d+(?:\.\d+)?", str(value))
+    if not match:
+        return None
+    return float(match.group(0))
+
+
+def american_to_decimal(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        odds = float(value)
+    except (TypeError, ValueError):
+        return None
+    if odds > 0:
+        return 1 + odds / 100
+    if odds < 0:
+        return 1 + 100 / abs(odds)
+    return None
+
+
+def parse_odds(summary: dict[str, Any]) -> dict[str, Any]:
+    pick = ((summary.get("pickcenter") or []) or [{}])[0]
+    point_spread = pick.get("pointSpread") or {}
+    total = pick.get("total") or {}
+    moneyline = pick.get("moneyline") or {}
+    home_spread = point_spread.get("home") or {}
+    away_spread = point_spread.get("away") or {}
+    over = total.get("over") or {}
+    under = total.get("under") or {}
+    home_money = moneyline.get("home") or {}
+    away_money = moneyline.get("away") or {}
+    return {
+        "provider": ((pick.get("provider") or {}).get("name")) or "缺失",
+        "spread_home_open": parse_line((home_spread.get("open") or {}).get("line")),
+        "spread_home_close": parse_line((home_spread.get("close") or {}).get("line") or pick.get("spread")),
+        "spread_away_open": parse_line((away_spread.get("open") or {}).get("line")),
+        "spread_away_close": parse_line((away_spread.get("close") or {}).get("line")),
+        "total_open": parse_line((over.get("open") or {}).get("line")),
+        "total_close": parse_line((over.get("close") or {}).get("line") or pick.get("overUnder")),
+        "over_open_odds": american_to_decimal((over.get("open") or {}).get("odds")),
+        "over_close_odds": american_to_decimal((over.get("close") or {}).get("odds") or pick.get("overOdds")),
+        "under_open_odds": american_to_decimal((under.get("open") or {}).get("odds")),
+        "under_close_odds": american_to_decimal((under.get("close") or {}).get("odds") or pick.get("underOdds")),
+        "moneyline_home_open": american_to_decimal((home_money.get("open") or {}).get("odds")),
+        "moneyline_home_close": american_to_decimal((home_money.get("close") or {}).get("odds")),
+        "moneyline_away_open": american_to_decimal((away_money.get("open") or {}).get("odds")),
+        "moneyline_away_close": american_to_decimal((away_money.get("close") or {}).get("odds")),
+    }
+
+
+def parse_leaders(summary: dict[str, Any]) -> dict[str, dict[str, str]]:
+    out: dict[str, dict[str, str]] = {}
+    for block in summary.get("leaders") or []:
+        team_name = ((block.get("team") or {}).get("displayName")) or ""
+        leaders: dict[str, str] = {}
+        for category in block.get("leaders") or []:
+            name = category.get("name")
+            first = ((category.get("leaders") or []) or [{}])[0]
+            athlete = ((first.get("athlete") or {}).get("displayName")) or ""
+            if name == "pointsPerGame":
+                leaders["leading_scorer"] = athlete
+            elif name == "assistsPerGame":
+                leaders["leading_playmaker"] = athlete
+            elif name == "reboundsPerGame":
+                leaders["leading_rebounder"] = athlete
+        if team_name:
+            out[team_name] = leaders
+    return out
+
+
+def parse_injury_details(summary: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    for block in summary.get("injuries") or []:
+        team_name = ((block.get("team") or {}).get("displayName")) or "未知球队"
+        rows = []
+        for item in block.get("injuries") or []:
+            athlete = item.get("athlete") or {}
+            details = item.get("details") or {}
+            fantasy = details.get("fantasyStatus") or {}
+            rows.append({
+                "player": athlete.get("displayName") or "未知球员",
+                "position": ((athlete.get("position") or {}).get("abbreviation")) or "",
+                "status": item.get("status") or "未知",
+                "fantasy_status": fantasy.get("description") or fantasy.get("abbreviation") or "",
+                "reason": details.get("type") or item.get("type") or "未注明",
+                "updated": item.get("date") or "",
+            })
+        out[team_name] = rows
+    return out
+
+
+def player_map(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    players: dict[str, dict[str, Any]] = {}
+    for team in ((summary.get("boxscore") or {}).get("players")) or []:
+        team_name = ((team.get("team") or {}).get("displayName")) or ""
+        for stat_group in team.get("statistics") or []:
+            keys = stat_group.get("keys") or []
+            for athlete_row in stat_group.get("athletes") or []:
+                athlete = athlete_row.get("athlete") or {}
+                name = athlete.get("displayName")
+                if not name:
+                    continue
+                stats = dict(zip(keys, athlete_row.get("stats") or []))
+                players[name] = {
+                    "team": team_name,
+                    "starter": bool(athlete_row.get("starter")),
+                    "position": ((athlete.get("position") or {}).get("abbreviation")) or "",
+                    "minutes": parse_clock(stats.get("minutes")),
+                    "points": parse_line(stats.get("points")),
+                }
+    return players
+
+
+def team_schedule(team_id: str) -> dict[str, Any]:
+    return fetch_json(f"{BASE}/teams/{team_id}/schedule")
+
+
+def completed_events(schedule: dict[str, Any], before: datetime) -> list[dict[str, Any]]:
+    events = []
+    for event in schedule.get("events") or []:
+        comp = (event.get("competitions") or [{}])[0]
+        status = (comp.get("status") or {}).get("type") or {}
+        if not status.get("completed"):
+            continue
+        date = event.get("date")
+        try:
+            event_time = datetime.fromisoformat(str(date).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if event_time < before:
+            events.append((event_time, event))
+    events.sort(key=lambda item: item[0])
+    return events
+
+
+def game_sides(event: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    out = {"home": {}, "away": {}}
+    comp = (event.get("competitions") or [{}])[0]
+    for side in comp.get("competitors") or []:
+        home_away = side.get("homeAway")
+        if home_away in out:
+            out[home_away] = side
+    return out
+
+
+def team_score(event: dict[str, Any], team_id: str) -> tuple[float | None, float | None, str | None]:
+    sides = game_sides(event)
+    for home_away, side in sides.items():
+        team = side.get("team") or {}
+        if str(team.get("id") or "") != str(team_id):
+            continue
+        own = ((side.get("score") or {}).get("value"))
+        other_side = sides["away" if home_away == "home" else "home"]
+        other = ((other_side.get("score") or {}).get("value"))
+        return (float(own) if own is not None else None, float(other) if other is not None else None, home_away)
+    return None, None, None
+
+
+def box_totals(summary: dict[str, Any], team_id: str) -> dict[str, float] | None:
+    for team in ((summary.get("boxscore") or {}).get("teams")) or []:
+        if str(((team.get("team") or {}).get("id")) or "") != str(team_id):
+            continue
+        stats = {item.get("name"): item.get("displayValue") for item in team.get("statistics") or []}
+        fg = parse_made_attempted(stats.get("fieldGoalsMade-fieldGoalsAttempted"))
+        ft = parse_made_attempted(stats.get("freeThrowsMade-freeThrowsAttempted"))
+        if not fg or not ft:
+            return None
+        return {
+            "fga": fg[1],
+            "fta": ft[1],
+            "orb": parse_line(stats.get("offensiveRebounds")) or 0.0,
+            "tov": parse_line(stats.get("totalTurnovers")) or parse_line(stats.get("turnovers")) or 0.0,
+        }
+    return None
+
+
+def estimate_possessions(fga: float, orb: float, tov: float, fta: float) -> float:
+    return fga - orb + tov + 0.44 * fta
+
+
+def recent_metrics(team_id: str, team_name: str, tipoff: datetime) -> dict[str, Any]:
+    try:
+        schedule = team_schedule(team_id)
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return {"team_id": team_id, "team": team_name, "error": str(exc)}
+    events = completed_events(schedule, tipoff)
+    recent = events[-RECENT_LIMIT:]
+    games = []
+    totals = []
+    for event_time, event in recent:
+        own, other, home_away = team_score(event, team_id)
+        if own is None or other is None:
+            continue
+        games.append({
+            "id": str(event.get("id")),
+            "date": event_time.isoformat(),
+            "home_away": home_away,
+            "points_for": own,
+            "points_against": other,
+            "total": own + other,
+        })
+        totals.append(own + other)
+    return {
+        "team_id": team_id,
+        "team": team_name,
+        "games": games,
+        "games_played": len(games),
+        "avg_points_for": sum(item["points_for"] for item in games) / len(games) if games else None,
+        "avg_points_against": sum(item["points_against"] for item in games) / len(games) if games else None,
+        "avg_total": sum(totals) / len(totals) if totals else None,
+        "last_game_date": events[-1][0].isoformat() if events else None,
+    }
+
+
+def attach_box_metrics(recent: dict[str, Any]) -> dict[str, Any]:
+    games = recent.get("games") or []
+    if not games:
+        return recent
+    def load(game: dict[str, Any]) -> dict[str, Any]:
+        try:
+            summary = fetch_json(f"{BASE}/summary?event={game['id']}")
+            totals = box_totals(summary, recent["team_id"])
+            if totals:
+                game["possessions"] = estimate_possessions(totals["fga"], totals["orb"], totals["tov"], totals["fta"])
+                game["box_ok"] = True
+            else:
+                game["box_ok"] = False
+        except (urllib.error.URLError, TimeoutError, OSError):
+            game["box_ok"] = False
+        return game
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(load, game) for game in games]
+        for future in as_completed(futures):
+            future.result()
+    poss_games = [game for game in games if game.get("possessions")]
+    if poss_games:
+        recent["avg_possessions"] = sum(game["possessions"] for game in poss_games) / len(poss_games)
+        recent["ortg"] = 100 * sum(game["points_for"] for game in poss_games) / sum(game["possessions"] for game in poss_games)
+        recent["drtg"] = 100 * sum(game["points_against"] for game in poss_games) / sum(game["possessions"] for game in poss_games)
+        recent["net_rtg"] = recent["ortg"] - recent["drtg"]
+        recent["box_games"] = len(poss_games)
+    else:
+        recent["avg_possessions"] = None
+        recent["ortg"] = None
+        recent["drtg"] = None
+        recent["net_rtg"] = None
+        recent["box_games"] = 0
+    return recent
+
+
+def rank_metrics(teams: list[dict[str, Any]]) -> None:
+    def rank(key: str, reverse: bool) -> None:
+        valid = [team for team in teams if team.get(key) is not None]
+        valid.sort(key=lambda team: team[key], reverse=reverse)
+        for index, team in enumerate(valid, start=1):
+            team[f"{key}_rank"] = index
+    rank("avg_possessions", True)
+    rank("ortg", True)
+    rank("drtg", False)
+    rank("net_rtg", True)
+
+
+def rest_info(team_recent: dict[str, Any], tipoff: datetime) -> dict[str, Any]:
+    last = team_recent.get("last_game_date")
+    if not last:
+        return {"rest_days": None, "b2b": None, "three_in_four": None}
+    last_time = datetime.fromisoformat(last)
+    tipoff_day = tipoff.astimezone(SLATE_TZ).date()
+    last_day = last_time.astimezone(SLATE_TZ).date()
+    rest_days = (tipoff_day - last_day).days - 1
+    games = team_recent.get("games") or []
+    recent_dates = [datetime.fromisoformat(game["date"]).astimezone(SLATE_TZ).date() for game in games]
+    window_start = tipoff_day - timedelta(days=4)
+    played_in_window = sum(1 for day in recent_dates if window_start <= day < tipoff_day)
+    return {
+        "rest_days": rest_days,
+        "b2b": rest_days == 0,
+        "three_in_four": played_in_window >= 2,
+    }
+
+
+def interior_core_out(group: dict[str, list[dict[str, Any]]]) -> bool:
+    return any(item.get("is_out") and item.get("position") == "C" for item in (group.get("skeleton") or []) + (group.get("rotation") or []))
+
+
+def classify_skeleton(injuries: list[dict[str, Any]], leaders: dict[str, str], players: dict[str, dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    skeleton = []
+    rotation = []
+    for item in injuries:
+        name = item.get("player") or ""
+        position = item.get("position") or ""
+        status = (item.get("status") or "").lower()
+        fantasy = (item.get("fantasy_status") or "").lower()
+        player = players.get(name) or {}
+        is_leader = name in {leaders.get("leading_scorer"), leaders.get("leading_playmaker"), leaders.get("leading_rebounder")}
+        is_skeleton = (
+            is_leader
+            or position == "C"
+            or (position == "G" and (player.get("starter") or name == leaders.get("leading_playmaker")))
+        )
+        target = skeleton if is_skeleton else rotation
+        target.append({
+            **item,
+            "is_skeleton": is_skeleton,
+            "is_questionable": "day-to-day" in status or "gtd" in fantasy or "questionable" in status,
+            "is_out": "out" in status or "out" in fantasy,
+        })
+    return {"skeleton": skeleton, "rotation": rotation}
+
+
+def over_rate(games: list[dict[str, Any]], line: float | None) -> float | None:
+    if line is None or not games:
+        return None
+    hits = sum(1 for game in games if game.get("total") is not None and game["total"] > line)
+    return hits / len(games)
+
+
+def evaluate_game(game: dict[str, Any], away: dict[str, Any], home: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
+    odds = parse_odds(summary)
+    leaders = parse_leaders(summary)
+    injuries = parse_injury_details(summary)
+    players = player_map(summary)
+    away_rest = rest_info(away, datetime.fromisoformat(game["tipoff"].replace("Z", "+00:00")))
+    home_rest = rest_info(home, datetime.fromisoformat(game["tipoff"].replace("Z", "+00:00")))
+    away_class = classify_skeleton(injuries.get(game["away"]["name"], []), leaders.get(game["away"]["name"], {}), players)
+    home_class = classify_skeleton(injuries.get(game["home"]["name"], []), leaders.get(game["home"]["name"], {}), players)
+    away_games = away.get("games") or []
+    home_games = home.get("games") or []
+    away_over = over_rate(away_games, odds["total_close"])
+    home_over = over_rate(home_games, odds["total_close"])
+    over_switches = []
+    under_switches = []
+    if interior_core_out(away_class) and interior_core_out(home_class):
+        over_switches.append("双方内线核心缺阵")
+    if (away.get("drtg_rank") or 99) >= EFF_BOTTOM_RANK or (home.get("drtg_rank") or 99) >= EFF_BOTTOM_RANK:
+        over_switches.append("一方防守效率倒数前5")
+    if (away.get("avg_possessions_rank") or 99) <= PACE_FAST_RANK and (home.get("avg_possessions_rank") or 99) <= PACE_FAST_RANK:
+        over_switches.append("双方节奏联盟前10")
+    if (away_over is not None and away_over >= 0.7) or (home_over is not None and home_over >= 0.7):
+        over_switches.append("一方近期大球率达到70%")
+    if odds["total_open"] is not None and odds["total_close"] is not None and odds["total_close"] - odds["total_open"] >= 1.5:
+        over_switches.append("总分盘口明显上移")
+    if (away.get("ortg_rank") or 99) >= EFF_BACK_RANK and (home.get("ortg_rank") or 99) >= EFF_BACK_RANK:
+        if any(item.get("is_out") and item.get("position") == "G" for item in away_class["skeleton"] + home_class["skeleton"]):
+            under_switches.append("双方进攻后段且核心后卫缺阵")
+    if (away.get("avg_possessions_rank") or 0) >= PACE_SLOW_RANK and (home.get("avg_possessions_rank") or 0) >= PACE_SLOW_RANK:
+        under_switches.append("双方节奏联盟后10")
+    if ((away.get("drtg_rank") or 99) <= EFF_TOP_RANK and any(item.get("is_out") for item in home_class["skeleton"])) or ((home.get("drtg_rank") or 99) <= EFF_TOP_RANK and any(item.get("is_out") for item in away_class["skeleton"])):
+        under_switches.append("一方防守前5且对手骨架缺阵")
+    if odds["under_close_odds"] is not None and odds["under_close_odds"] <= 1.50:
+        under_switches.append("小球水位异常低")
+    warnings = []
+    if odds["total_close"] is not None and odds["total_close"] >= 232.5 and ((away.get("ortg_rank") or 99) >= EFF_BOTTOM_RANK or (home.get("ortg_rank") or 99) >= EFF_BOTTOM_RANK):
+        warnings.append("R18 观察池：进攻倒数前5遇高总分盘口，降置信度")
+    if any(item.get("is_questionable") and item.get("position") == "C" for item in away_class["skeleton"] + home_class["skeleton"]):
+        warnings.append("R19 观察池：首发中锋/护框核心出战成疑，官宣前只给条件单")
+    if odds["total_close"] is None:
+        main_direction = "观望"
+        action = "观望"
+        confidence = "低"
+    elif len(over_switches) >= 2 and len(under_switches) >= 2:
+        main_direction = "观望"
+        action = "观望"
+        confidence = "低"
+    elif len(over_switches) >= 2:
+        main_direction = "大球"
+        action = "轻仓"
+        confidence = "中"
+    elif len(under_switches) >= 2:
+        main_direction = "小球"
+        action = "轻仓"
+        confidence = "中"
+    else:
+        main_direction = "观望"
+        action = "观望"
+        confidence = "低"
+    if any("R19" in item for item in warnings) and action == "轻仓":
+        action = "条件单"
+    if any("R18" in item for item in warnings) and confidence == "中":
+        confidence = "低"
+    if action == "条件单":
+        condition = "赛前30-60分钟确认护框中锋出战，且总分盘口未逆势拉升≥2分"
+    else:
+        condition = ""
+    reasons = []
+    if away.get("ortg") is not None and home.get("ortg") is not None:
+        reasons.append(f"近{away.get('box_games') or 0}场估算：{game['away']['name']} ORtg {away['ortg']:.1f}/DRtg {away['drtg']:.1f}，{game['home']['name']} ORtg {home['ortg']:.1f}/DRtg {home['drtg']:.1f}")
+    if odds["total_open"] is not None and odds["total_close"] is not None:
+        reasons.append(f"公开总分盘口 {odds['total_open']:.1f} → {odds['total_close']:.1f}（{odds['provider']}）")
+    if away_class["skeleton"] or home_class["skeleton"]:
+        skeleton_text = []
+        for team_name, group in ((game["away"]["name"], away_class), (game["home"]["name"], home_class)):
+            for item in group["skeleton"]:
+                skeleton_text.append(f"{team_name} {item['player']} {item['status']}")
+        reasons.append("骨架伤病：" + "；".join(skeleton_text[:4]))
+    risks = []
+    if warnings:
+        risks.extend(warnings)
+    if away_rest.get("b2b") or home_rest.get("b2b"):
+        risks.append("一方背靠背，体能变量未完全落地")
+    if odds["total_close"] is None:
+        risks.append("公开总分盘口缺失，主方向不升级")
+    if not reasons:
+        risks.append("基础数据不足，主方向不升级")
+    return {
+        "state": "ready",
+        "main_direction": main_direction,
+        "confidence": confidence,
+        "action": action,
+        "condition": condition,
+        "over_switches": over_switches,
+        "under_switches": under_switches,
+        "warnings": warnings,
+        "reasons": reasons,
+        "risks": risks,
+        "odds": odds,
+        "teams": {
+            "away": summarize_team(away, away_rest, away_class, away_over),
+            "home": summarize_team(home, home_rest, home_class, home_over),
+        },
+        "missing": pregame_missing(away, home, odds),
+    }
+
+
+def summarize_team(team: dict[str, Any], rest: dict[str, Any], injuries: dict[str, Any], recent_over: float | None) -> dict[str, Any]:
+    return {
+        "name": team.get("team"),
+        "games_played": team.get("games_played"),
+        "box_games": team.get("box_games"),
+        "avg_possessions": team.get("avg_possessions"),
+        "avg_possessions_rank": team.get("avg_possessions_rank"),
+        "ortg": team.get("ortg"),
+        "ortg_rank": team.get("ortg_rank"),
+        "drtg": team.get("drtg"),
+        "drtg_rank": team.get("drtg_rank"),
+        "net_rtg": team.get("net_rtg"),
+        "net_rtg_rank": team.get("net_rtg_rank"),
+        "avg_total": team.get("avg_total"),
+        "recent_over_rate": recent_over,
+        "rest_days": rest.get("rest_days"),
+        "b2b": rest.get("b2b"),
+        "three_in_four": rest.get("three_in_four"),
+        "skeleton_injuries": injuries.get("skeleton") or [],
+        "rotation_injuries": injuries.get("rotation") or [],
+    }
+
+
+def pregame_missing(away: dict[str, Any], home: dict[str, Any], odds: dict[str, Any]) -> list[str]:
+    missing = []
+    for label, team in (("客队", away), ("主队", home)):
+        if team.get("error"):
+            missing.append(f"{label}近期赛程未取到")
+        if team.get("ortg") is None:
+            missing.append(f"{label}效率估算缺失")
+        if team.get("avg_possessions") is None:
+            missing.append(f"{label}节奏估算缺失")
+    if odds.get("total_close") is None:
+        missing.append("公开总分盘口缺失")
+    if odds.get("spread_home_close") is None:
+        missing.append("公开让分盘口缺失")
+    return missing
+
+
+def league_teams() -> list[dict[str, str]]:
+    payload = fetch_json(f"{BASE}/teams")
+    teams = []
+    for item in (((payload.get("sports") or [{}])[0].get("leagues") or [{}])[0].get("teams") or []):
+        team = item.get("team") or {}
+        if team.get("id") and team.get("displayName"):
+            teams.append({"id": str(team["id"]), "name": team["displayName"]})
+    return teams
+
+
+def build_pregame(games: list[dict[str, Any]]) -> dict[str, Any]:
+    upcoming = [game for game in games if game.get("state") == "pre" and game.get("tipoff")]
+    as_of = min((datetime.fromisoformat(game["tipoff"].replace("Z", "+00:00")) for game in upcoming), default=datetime.now(timezone.utc))
+    team_metrics: dict[str, dict[str, Any]] = {}
+    teams = league_teams()
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = {
+            pool.submit(attach_box_metrics, recent_metrics(team["id"], team["name"], as_of)): team["id"]
+            for team in teams
+        }
+        for future in as_completed(futures):
+            team_id = futures[future]
+            team_metrics[team_id] = future.result()
+    rank_metrics(list(team_metrics.values()))
+    results = {}
+    for game in upcoming:
+        try:
+            summary = fetch_json(f"{BASE}/summary?event={game['id']}")
+            away = team_metrics.get(str(game["away"].get("id"))) or {}
+            home = team_metrics.get(str(game["home"].get("id"))) or {}
+            results[game["id"]] = evaluate_game(game, away, home, summary)
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            results[game["id"]] = {
+                "state": "error",
+                "main_direction": "观望",
+                "confidence": "低",
+                "action": "观望",
+                "condition": "",
+                "warnings": [],
+                "reasons": [],
+                "risks": ["赛前判断数据未取到"],
+                "missing": [f"赛前判断未生成：{exc}"],
+            }
+    return {"generated_at": datetime.now(timezone.utc).isoformat(), "games": results}
