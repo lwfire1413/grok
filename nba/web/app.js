@@ -3,6 +3,7 @@ const detailEl = document.getElementById("gameDetail");
 const statusLine = document.getElementById("statusLine");
 const refreshBtn = document.getElementById("refreshBtn");
 let selectedId = null;
+let selectionLost = false;
 let pollTimer = null;
 
 const STATS = [
@@ -125,9 +126,19 @@ function statusText(data) {
   const label = data.status === "ready" ? "已更新" : data.status === "refreshing" || data.status === "starting" ? "正在读取" : data.status === "error" ? "读取失败" : data.status;
   const parts = [`${label} · ${data.game_count || 0} 场 · 更新 ${formatTime(data.fetched_at)}`];
   const errors = data.errors || [];
-  if (errors.length) {
-    const days = errors.map((item) => item.day || item.error).filter(Boolean).join("、");
-    parts.push(days ? `部分赛程未取到：${days}` : "部分赛程未取到");
+  if (data.status === "error") {
+    const detail = errors.map((item) => item.error).filter(Boolean).join("、");
+    parts.push(detail ? `本次刷新失败，仍显示上次取到的比赛：${detail}` : "本次刷新失败，仍显示上次取到的比赛");
+  } else if (errors.length) {
+    const days = errors.map((item) => item.day).filter(Boolean);
+    if (days.length && !(data.game_count || 0)) {
+      parts.push(`赛程未取到：${days.join("、")}`);
+    } else if (days.length) {
+      parts.push(`部分赛程未取到：${days.join("、")}`);
+    } else {
+      const detail = errors.map((item) => item.error).filter(Boolean).join("、");
+      parts.push(detail ? `赛程读取不完整：${detail}` : "赛程读取不完整");
+    }
   }
   return parts.join(" · ");
 }
@@ -143,6 +154,7 @@ function schedulePoll(status) {
 
 function clearSelection(message) {
   selectedId = null;
+  selectionLost = true;
   detailEl.innerHTML = `<p class="empty">${escapeHtml(message)}</p>`;
 }
 
@@ -154,7 +166,7 @@ async function loadStatus() {
     if (selectedId && !games.some((game) => String(game.id) === String(selectedId))) {
       clearSelection("这场比赛已不在当前窗口。");
     }
-    if (!selectedId && games[0]) selectedId = games[0].id;
+    if (!selectedId && !selectionLost && games[0]) selectedId = games[0].id;
     renderList(games, data.status);
     if (selectedId) await loadDetail(selectedId);
     schedulePoll(data.status);
@@ -182,6 +194,7 @@ listEl.addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-id]");
   if (!button) return;
   selectedId = button.dataset.id;
+  selectionLost = false;
   renderList((await (await fetch("/api/status")).json()).games || []);
   await loadDetail(selectedId);
 });
