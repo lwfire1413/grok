@@ -10,7 +10,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from nba.collect import collect_slate
+from nba.live import build_live
+from nba.odds_history import movement, record_snapshots
+from nba.official_injuries import fetch_official_injuries, injuries_for_matchup
 from nba.pregame import build_pregame
+from nba.review import update_ledger
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -27,21 +31,37 @@ _state: dict = {
     "errors": [],
     "games": [],
     "pregame": {"generated_at": None, "games": {}},
+    "live": {},
+    "ledger": {"games": {}},
+    "odds_history": {},
+    "official_injuries": {"ok": False, "rows": []},
 }
 
 
 def snapshot() -> dict:
     with _lock:
         pregame_games = (_state.get("pregame") or {}).get("games") or {}
+        live_games = _state.get("live") or {}
+        ledger_games = (_state.get("ledger") or {}).get("games") or {}
+        odds_history = _state.get("odds_history") or {}
         return {
             "status": _state["status"],
             "fetched_at": _state["fetched_at"],
             "errors": list(_state["errors"]),
             "game_count": len(_state["games"]),
+            "official_injuries": {
+                "ok": (_state.get("official_injuries") or {}).get("ok"),
+                "report_time": (_state.get("official_injuries") or {}).get("report_time"),
+                "source": (_state.get("official_injuries") or {}).get("source"),
+                "error": (_state.get("official_injuries") or {}).get("error"),
+            },
             "games": [
                 {
                     **{k: v for k, v in game.items() if k not in ("box", "injuries")},
                     "pregame": pregame_games.get(str(game.get("id"))),
+                    "live": live_games.get(str(game.get("id"))),
+                    "review": ledger_games.get(str(game.get("id"))),
+                    "odds_move": movement(odds_history.get(str(game.get("id"))) or []),
                 }
                 for game in _state["games"]
             ],
@@ -51,9 +71,50 @@ def snapshot() -> dict:
 def game_detail(game_id: str) -> dict | None:
     with _lock:
         pregame_games = (_state.get("pregame") or {}).get("games") or {}
+        live_games = _state.get("live") or {}
+        ledger_games = (_state.get("ledger") or {}).get("games") or {}
+        odds_history = _state.get("odds_history") or {}
+        official = _state.get("official_injuries") or {}
         for game in _state["games"]:
             if str(game.get("id")) == str(game_id):
-                return {**game, "pregame": pregame_games.get(str(game_id))}
+                injuries = list(game.get("injuries") or [])
+                if official.get("ok"):
+                    official_rows = injuries_for_matchup(
+                        official,
+                        str((game.get("away") or {}).get("abbr") or ""),
+                        str((game.get("home") or {}).get("abbr") or ""),
+                    )
+                    by_player = {str(row.get("player") or "").lower(): row for row in official_rows if row.get("player")}
+                    merged = []
+                    seen = set()
+                    for item in injuries:
+                        official_row = by_player.get(str(item.get("player") or "").lower())
+                        if official_row:
+                            merged.append({
+                                **item,
+                                "status": official_row.get("status") or item.get("status"),
+                                "reason": official_row.get("reason") or item.get("reason"),
+                                "source": "NBA official injury report",
+                            })
+                            seen.add(str(item.get("player") or "").lower())
+                        else:
+                            merged.append(item)
+                    injuries = merged
+                return {
+                    **game,
+                    "injuries": injuries,
+                    "pregame": pregame_games.get(str(game_id)),
+                    "live": live_games.get(str(game_id)),
+                    "review": ledger_games.get(str(game_id)),
+                    "odds_history": odds_history.get(str(game_id)) or [],
+                    "odds_move": movement(odds_history.get(str(game_id)) or []),
+                    "official_injuries": {
+                        "ok": official.get("ok"),
+                        "report_time": official.get("report_time"),
+                        "source": official.get("source"),
+                        "error": official.get("error"),
+                    },
+                }
     return None
 
 
@@ -70,15 +131,44 @@ def refresh() -> None:
                 _state["errors"] = [{"error": str(exc)}]
             raise
         try:
-            pregame = build_pregame(slate["games"])
+            official = fetch_official_injuries()
+        except Exception as exc:
+            official = {"ok": False, "rows": [], "error": str(exc)}
+        try:
+            pregame = build_pregame(slate["games"], official)
         except Exception as exc:
             pregame = {"generated_at": None, "games": {}, "error": str(exc)}
+        try:
+            odds_history = record_snapshots(pregame.get("games") or {}, slate["fetched_at"])
+        except Exception:
+            odds_history = {}
+        with _lock:
+            ledger_preview = (_state.get("ledger") or {}).get("games") or {}
+        locked = {
+            game_id: (entry or {}).get("locked")
+            for game_id, entry in ledger_preview.items()
+            if (entry or {}).get("locked")
+        }
+        for game_id, item in (pregame.get("games") or {}).items():
+            locked.setdefault(game_id, item)
+        try:
+            live = build_live(slate["games"], locked)
+        except Exception:
+            live = {}
+        try:
+            ledger = update_ledger(slate["games"], pregame.get("games") or {}, live)
+        except Exception as exc:
+            ledger = {"games": {}, "error": str(exc)}
         with _lock:
             _state["status"] = "ready"
             _state["fetched_at"] = slate["fetched_at"]
             _state["errors"] = list(slate["errors"])
             _state["games"] = slate["games"]
             _state["pregame"] = pregame
+            _state["live"] = live
+            _state["ledger"] = ledger
+            _state["odds_history"] = odds_history
+            _state["official_injuries"] = official
         try:
             persist(slate)
         except Exception as exc:
@@ -100,7 +190,8 @@ def loop() -> None:
             refresh()
         except Exception:
             pass
-        time.sleep(REFRESH_SECONDS)
+        live_now = any(game.get("state") == "in" for game in (_state.get("games") or []))
+        time.sleep(20 if live_now else REFRESH_SECONDS)
 
 
 class Handler(BaseHTTPRequestHandler):

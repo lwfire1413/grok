@@ -1,0 +1,103 @@
+"""Lock pregame calls and settle finished games."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+DATA = Path(__file__).resolve().parent.parent / "data"
+PATH = DATA / "nba-ledger.json"
+
+
+def load_ledger() -> dict[str, Any]:
+    if not PATH.exists():
+        return {"games": {}}
+    try:
+        payload = json.loads(PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"games": {}}
+    if not isinstance(payload, dict):
+        return {"games": {}}
+    payload.setdefault("games", {})
+    return payload
+
+
+def save_ledger(ledger: dict[str, Any]) -> None:
+    DATA.mkdir(parents=True, exist_ok=True)
+    tmp = PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(PATH)
+
+
+def final_total(game: dict[str, Any]) -> float | None:
+    try:
+        return float((game.get("away") or {}).get("score")) + float((game.get("home") or {}).get("score"))
+    except (TypeError, ValueError):
+        return None
+
+
+def settle_direction(direction: str | None, total: float | None, line: float | None) -> str:
+    if direction not in {"大球", "小球"} or total is None or line is None:
+        return "无方向"
+    if total == line:
+        return "走水"
+    if direction == "大球":
+        return "对" if total > line else "错"
+    return "对" if total < line else "错"
+
+
+def classify_error(game: dict[str, Any], locked: dict[str, Any], result: str) -> str:
+    if result != "错":
+        return "未错"
+    box = game.get("box") or {}
+    away_fg = (box.get("away") or {}).get("fieldGoalPct")
+    home_fg = (box.get("home") or {}).get("fieldGoalPct")
+    try:
+        away_val = float(str(away_fg).replace("%", ""))
+        home_val = float(str(home_fg).replace("%", ""))
+    except (TypeError, ValueError):
+        return "待归因"
+    if locked.get("missing"):
+        return "逻辑风险：赛前有缺失项"
+    if away_val >= 50 or home_val >= 50 or away_val <= 38 or home_val <= 38:
+        return "方差候选：命中率极端，先不改规则"
+    return "待归因"
+
+
+def update_ledger(
+    games: list[dict[str, Any]],
+    pregame_games: dict[str, Any],
+    live_games: dict[str, Any],
+) -> dict[str, Any]:
+    ledger = load_ledger()
+    now = datetime.now(timezone.utc).isoformat()
+    for game in games:
+        game_id = str(game.get("id"))
+        entry = dict((ledger.get("games") or {}).get(game_id) or {})
+        if game.get("state") == "pre" and pregame_games.get(game_id):
+            entry["locked"] = pregame_games[game_id]
+            entry["locked_at"] = now
+            entry["away"] = (game.get("away") or {}).get("name")
+            entry["home"] = (game.get("home") or {}).get("name")
+        if game.get("state") in {"in", "post"} and not entry.get("locked") and pregame_games.get(game_id):
+            entry["locked"] = pregame_games[game_id]
+            entry["locked_at"] = now
+        if game.get("completed"):
+            locked = entry.get("locked") or {}
+            total = final_total(game)
+            line = ((locked.get("odds") or {}).get("total_close"))
+            result = settle_direction(locked.get("main_direction"), total, line)
+            entry["settled_at"] = now
+            entry["final_total"] = total
+            entry["line"] = line
+            entry["result"] = result
+            entry["attribution"] = classify_error(game, locked, result)
+            entry["live"] = live_games.get(game_id)
+            if not locked:
+                entry["attribution"] = "赛前结论未在开赛前锁定"
+        ledger.setdefault("games", {})[game_id] = entry
+    ledger["updated_at"] = now
+    save_ledger(ledger)
+    return ledger

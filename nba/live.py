@@ -1,0 +1,131 @@
+"""In-game tracking signals from live box scores."""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def pct(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(str(value).replace("%", ""))
+    except ValueError:
+        return None
+
+
+def number(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def half_total(game: dict[str, Any]) -> float | None:
+    away = (game.get("away") or {}).get("periods") or []
+    home = (game.get("home") or {}).get("periods") or []
+    if len(away) < 2 or len(home) < 2:
+        return None
+    try:
+        return float(away[0]) + float(away[1]) + float(home[0]) + float(home[1])
+    except ValueError:
+        return None
+
+
+def checkpoint(game: dict[str, Any]) -> str:
+    detail = str(game.get("detail") or "")
+    period = int(game.get("period") or 0)
+    if game.get("state") == "pre":
+        return "赛前"
+    if "halftime" in detail.lower() or (game.get("state") == "in" and period == 2 and str(game.get("clock") or "") in {"0.0", "0:00"}):
+        return "半场"
+    if period <= 1:
+        return "第一节"
+    if period == 2:
+        return "第二节"
+    if period == 3:
+        return "第三节"
+    if period == 4:
+        return "第四节"
+    if period > 4:
+        return f"加时{period - 4}"
+    return "赛中"
+
+
+def evaluate_live(game: dict[str, Any], locked: dict[str, Any] | None = None) -> dict[str, Any]:
+    box = game.get("box") or {}
+    away_box = box.get("away") or {}
+    home_box = box.get("home") or {}
+    away_fg = pct(away_box.get("fieldGoalPct"))
+    home_fg = pct(home_box.get("fieldGoalPct"))
+    away_tp = pct(away_box.get("threePointFieldGoalPct"))
+    home_tp = pct(home_box.get("threePointFieldGoalPct"))
+    away_tov = number(away_box.get("turnovers"))
+    home_tov = number(home_box.get("turnovers"))
+    away_score = number((game.get("away") or {}).get("score"))
+    home_score = number((game.get("home") or {}).get("score"))
+    total = None if away_score is None or home_score is None else away_score + home_score
+    margin = None if away_score is None or home_score is None else abs(away_score - home_score)
+    point = checkpoint(game)
+    signals = []
+    risks = []
+    action = "继续观察"
+    half = half_total(game)
+    line = ((locked or {}).get("odds") or {}).get("total_close")
+    if point in {"半场", "第三节", "第四节", "加时1", "加时2"} and half is not None:
+        hot_half = line is not None and half > (float(line) / 2)
+        cold_shooting = (
+            away_fg is not None and home_fg is not None and away_fg < 43 and home_fg < 43
+            and away_tp is not None and home_tp is not None and away_tp < 35 and home_tp < 35
+        )
+        many_tov = (away_tov is not None and away_tov >= 15) or (home_tov is not None and home_tov >= 15)
+        if hot_half and cold_shooting and many_tov:
+            signals.append("R13 半场虚火：半场分高但命中率和失误不支持继续追大")
+            action = "不追大"
+    if point == "第四节" and margin is not None and margin <= 8:
+        locked_teams = ((locked or {}).get("teams") or {})
+        skeleton_pg_out = False
+        for side in ("away", "home"):
+            for item in (locked_teams.get(side) or {}).get("skeleton_injuries") or []:
+                if item.get("is_out") and item.get("position") == "G":
+                    skeleton_pg_out = True
+        if skeleton_pg_out:
+            signals.append("R14 核心后卫缺阵且比分焦灼，末节防停滞")
+            action = "防末节停滞"
+    direction = (locked or {}).get("main_direction")
+    invalidated = False
+    if direction == "大球" and any("R13" in item for item in signals):
+        invalidated = True
+        risks.append("赛前大球逻辑被半场虚火证伪")
+    if direction == "小球" and total is not None and line is not None and total > float(line) + 8 and point in {"第三节", "第四节"}:
+        invalidated = True
+        risks.append("赛前小球方向已被当前总分明显甩开")
+    if not signals:
+        signals.append(f"{point}暂无强制修正信号")
+    return {
+        "checkpoint": point,
+        "away_score": away_score,
+        "home_score": home_score,
+        "total": total,
+        "half_total": half,
+        "away_fg": away_fg,
+        "home_fg": home_fg,
+        "away_tov": away_tov,
+        "home_tov": home_tov,
+        "signals": signals,
+        "risks": risks,
+        "action": action,
+        "locked_direction": direction,
+        "invalidated": invalidated,
+    }
+
+
+def build_live(games: list[dict[str, Any]], locked: dict[str, Any]) -> dict[str, Any]:
+    results = {}
+    for game in games:
+        if game.get("state") not in {"in", "post"}:
+            continue
+        results[str(game.get("id"))] = evaluate_live(game, locked.get(str(game.get("id"))))
+    return results

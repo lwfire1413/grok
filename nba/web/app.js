@@ -55,7 +55,7 @@ function renderList(games, status) {
     const active = game.id === selectedId ? " active" : "";
     return `<button class="game${active}" data-id="${game.id}">
       <strong>${away.name || ""} ${scoreText(game, away)} : ${scoreText(game, home)} ${home.name || ""}</strong>
-      <span>${stateLabel(game)} · ${formatTime(game.tipoff)}${pregameHint(game)}</span>
+      <span>${stateLabel(game)} · ${formatTime(game.tipoff)}${gameHint(game)}</span>
     </button>`;
   }).join("");
 }
@@ -65,6 +65,8 @@ function renderDetail(game) {
   const away = game.away || {};
   const box = game.box || {};
   const pregame = game.pregame || null;
+  const live = game.live || null;
+  const review = game.review || null;
   const rows = STATS.map(([key, label]) => {
     const left = game.state === "pre" ? "待开赛" : formatStat(key, (box.away || {})[key]);
     const right = game.state === "pre" ? "待开赛" : formatStat(key, (box.home || {})[key]);
@@ -80,11 +82,15 @@ function renderDetail(game) {
     `<li>${escapeHtml(item.team)} · ${escapeHtml(item.player)} · ${escapeHtml(item.status)} · ${escapeHtml(item.reason)} · ${escapeHtml(formatTime(item.updated))}</li>`
   ).join("") || "<li>伤病名单缺失或为空</li>";
   const missing = (game.missing || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
-  const pregameHtml = game.state === "pre" ? renderPregame(pregame) : "";
+  const pregameHtml = game.state === "pre" ? renderPregame(pregame, game) : "";
+  const liveHtml = game.state === "in" ? renderLive(live) : "";
+  const reviewHtml = game.completed ? renderReview(review) : "";
   detailEl.innerHTML = `
     <p class="muted">${escapeHtml(stateLabel(game))} · 来源 ESPN</p>
     <div class="score">${escapeHtml(away.name || "")} ${scoreText(game, away)} : ${scoreText(game, home)} ${escapeHtml(home.name || "")}</div>
     ${pregameHtml}
+    ${liveHtml}
+    ${reviewHtml}
     <h2>节次得分</h2>
     <table>
       <thead><tr><th>节次</th><th>${escapeHtml(away.name || "客队")}</th><th>${escapeHtml(home.name || "主队")}</th></tr></thead>
@@ -102,13 +108,14 @@ function renderDetail(game) {
   `;
 }
 
-function pregameHint(game) {
-  const pregame = game.pregame;
-  if (game.state !== "pre" || !pregame || !pregame.main_direction) return "";
-  return ` · ${pregame.main_direction}`;
+function gameHint(game) {
+  if (game.state === "pre" && game.pregame && game.pregame.main_direction) return ` · ${game.pregame.main_direction}`;
+  if (game.state === "in" && game.live && game.live.action) return ` · ${game.live.action}`;
+  if (game.completed && game.review && game.review.result) return ` · 复盘 ${game.review.result}`;
+  return "";
 }
 
-function renderPregame(pregame) {
+function renderPregame(pregame, game) {
   if (!pregame) {
     return `<h2>赛前判断</h2><p class="empty">赛前判断未生成。</p>`;
   }
@@ -138,12 +145,45 @@ function renderPregame(pregame) {
       </tbody>
     </table>
     <p class="muted">公开盘口：总分 ${formatLine(odds.total_open)} → ${formatLine(odds.total_close)}，主队让分 ${formatLine(odds.spread_home_open)} → ${formatLine(odds.spread_home_close)}（${escapeHtml(odds.provider || "缺失")}）</p>
+    <p class="muted">盘口快照 ${escapeHtml(String((game.odds_move || {}).snapshots || 0))} 次，跟踪变化 ${formatLine((game.odds_move || {}).total_delta)}</p>
+    <p class="muted">官方伤病：${escapeHtml(((game.official_injuries || {}).ok ? "已复核 " + ((game.official_injuries || {}).report_time || "") : ((game.official_injuries || {}).error || "未取到")))}</p>
     <h3>核心理由</h3>
     <ul>${reasons}</ul>
     <h3>风险推翻点</h3>
     <ul>${risks}</ul>
     <h3>赛前缺失</h3>
     <ul>${missing}</ul>
+  `;
+}
+
+function renderLive(live) {
+  if (!live) return `<h2>赛中追踪</h2><p class="empty">赛中信号未生成。</p>`;
+  const signals = (live.signals || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+  const risks = (live.risks || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("") || "<li>暂无</li>";
+  return `
+    <h2>赛中追踪</h2>
+    <div class="verdict">
+      <strong>${escapeHtml(live.checkpoint || "赛中")}</strong>
+      <span>${escapeHtml(live.action || "继续观察")}${live.invalidated ? " · 赛前逻辑已失效" : ""}</span>
+    </div>
+    <p class="muted">当前总分 ${formatLine(live.total)} · 半场总分 ${formatLine(live.half_total)} · 锁定方向 ${escapeHtml(live.locked_direction || "未锁定")}</p>
+    <h3>赛中信号</h3>
+    <ul>${signals}</ul>
+    <h3>赛中风险</h3>
+    <ul>${risks}</ul>
+  `;
+}
+
+function renderReview(review) {
+  if (!review) return `<h2>赛后复盘</h2><p class="empty">复盘未生成。</p>`;
+  const locked = review.locked || {};
+  return `
+    <h2>赛后复盘</h2>
+    <div class="verdict">
+      <strong>${escapeHtml(review.result || "无方向")}</strong>
+      <span>${escapeHtml(review.attribution || "待归因")}</span>
+    </div>
+    <p class="muted">锁定方向 ${escapeHtml(locked.main_direction || "未锁定")} · 终场总分 ${formatLine(review.final_total)} · 盘口 ${formatLine(review.line)}</p>
   `;
 }
 

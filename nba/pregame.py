@@ -346,7 +346,7 @@ def classify_skeleton(injuries: list[dict[str, Any]], leaders: dict[str, str], p
         target.append({
             **item,
             "is_skeleton": is_skeleton,
-            "is_questionable": "day-to-day" in status or "gtd" in fantasy or "questionable" in status,
+            "is_questionable": "day-to-day" in status or "gtd" in fantasy or "questionable" in status or "questionable" in fantasy,
             "is_out": "out" in status or "out" in fantasy,
         })
     return {"skeleton": skeleton, "rotation": rotation}
@@ -359,10 +359,73 @@ def over_rate(games: list[dict[str, Any]], line: float | None) -> float | None:
     return hits / len(games)
 
 
-def evaluate_game(game: dict[str, Any], away: dict[str, Any], home: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any]:
+def overlay_official_injuries(
+    injuries: dict[str, list[dict[str, Any]]],
+    official_rows: list[dict[str, str]],
+    away_name: str,
+    home_name: str,
+) -> dict[str, list[dict[str, Any]]]:
+    if not official_rows:
+        return injuries
+    official_by_player = {
+        str(row.get("player") or "").lower(): row
+        for row in official_rows
+        if row.get("player")
+    }
+    merged: dict[str, list[dict[str, Any]]] = {}
+    for team_name, rows in injuries.items():
+        updated = []
+        for item in rows:
+            official = official_by_player.get(str(item.get("player") or "").lower())
+            if official:
+                updated.append({
+                    **item,
+                    "status": official.get("status") or item.get("status"),
+                    "fantasy_status": official.get("status") or item.get("fantasy_status"),
+                    "reason": official.get("reason") or item.get("reason"),
+                    "source": "NBA official injury report",
+                })
+            else:
+                updated.append(item)
+        merged[team_name] = updated
+    known = {str(item.get("player") or "").lower() for rows in merged.values() for item in rows}
+    for row in official_rows:
+        player = str(row.get("player") or "")
+        if not player or player.lower() in known:
+            continue
+        team = str(row.get("team") or "").replace(" ", "").lower()
+        target = away_name if away_name.replace(" ", "").lower() in team or team in away_name.replace(" ", "").lower() else None
+        if target is None and (home_name.replace(" ", "").lower() in team or team in home_name.replace(" ", "").lower()):
+            target = home_name
+        if not target:
+            continue
+        merged.setdefault(target, []).append({
+            "player": player,
+            "position": "",
+            "status": row.get("status") or "未知",
+            "fantasy_status": row.get("status") or "",
+            "reason": row.get("reason") or "未注明",
+            "updated": "",
+            "source": "NBA official injury report",
+        })
+    return merged
+
+
+def evaluate_game(
+    game: dict[str, Any],
+    away: dict[str, Any],
+    home: dict[str, Any],
+    summary: dict[str, Any],
+    official_rows: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
     odds = parse_odds(summary)
     leaders = parse_leaders(summary)
-    injuries = parse_injury_details(summary)
+    injuries = overlay_official_injuries(
+        parse_injury_details(summary),
+        official_rows or [],
+        game["away"]["name"],
+        game["home"]["name"],
+    )
     players = player_map(summary)
     away_rest = rest_info(away, datetime.fromisoformat(game["tipoff"].replace("Z", "+00:00")))
     home_rest = rest_info(home, datetime.fromisoformat(game["tipoff"].replace("Z", "+00:00")))
@@ -515,7 +578,7 @@ def league_teams() -> list[dict[str, str]]:
     return teams
 
 
-def build_pregame(games: list[dict[str, Any]]) -> dict[str, Any]:
+def build_pregame(games: list[dict[str, Any]], official: dict[str, Any] | None = None) -> dict[str, Any]:
     upcoming = [game for game in games if game.get("state") == "pre" and game.get("tipoff")]
     as_of = min((datetime.fromisoformat(game["tipoff"].replace("Z", "+00:00")) for game in upcoming), default=datetime.now(timezone.utc))
     team_metrics: dict[str, dict[str, Any]] = {}
@@ -535,7 +598,23 @@ def build_pregame(games: list[dict[str, Any]]) -> dict[str, Any]:
             summary = fetch_json(f"{BASE}/summary?event={game['id']}")
             away = team_metrics.get(str(game["away"].get("id"))) or {}
             home = team_metrics.get(str(game["home"].get("id"))) or {}
-            results[game["id"]] = evaluate_game(game, away, home, summary)
+            official_rows = []
+            if official and official.get("ok"):
+                from nba.official_injuries import injuries_for_matchup
+                official_rows = injuries_for_matchup(
+                    official,
+                    str((game.get("away") or {}).get("abbr") or ""),
+                    str((game.get("home") or {}).get("abbr") or ""),
+                )
+            result = evaluate_game(game, away, home, summary, official_rows)
+            if official and not official.get("ok"):
+                result.setdefault("missing", []).append("官方伤病报告未取到")
+            elif official and official.get("ok") and not official_rows:
+                result.setdefault("missing", []).append("官方伤病报告未匹配到本场")
+            if any(row.get("status") == "NOT YET SUBMITTED" for row in official_rows):
+                result["action"] = "观望"
+                result.setdefault("risks", []).append("官方伤病报告尚未提交，先观望")
+            results[game["id"]] = result
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             results[game["id"]] = {
                 "state": "error",
