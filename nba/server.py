@@ -57,17 +57,21 @@ def refresh() -> None:
             _state["errors"] = []
         try:
             slate = collect_slate()
-            persist(slate)
-            with _lock:
-                _state["status"] = "ready"
-                _state["fetched_at"] = slate["fetched_at"]
-                _state["errors"] = slate["errors"]
-                _state["games"] = slate["games"]
         except Exception as exc:
             with _lock:
                 _state["status"] = "error"
                 _state["errors"] = [{"error": str(exc)}]
             raise
+        with _lock:
+            _state["status"] = "ready"
+            _state["fetched_at"] = slate["fetched_at"]
+            _state["errors"] = list(slate["errors"])
+            _state["games"] = slate["games"]
+        try:
+            persist(slate)
+        except Exception as exc:
+            with _lock:
+                _state["errors"] = list(_state["errors"]) + [{"persist": str(exc)}]
 
 
 def persist(slate: dict) -> None:

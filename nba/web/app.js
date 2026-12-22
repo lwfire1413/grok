@@ -132,18 +132,24 @@ function statusText(data) {
   }
   if (data.status === "error") {
     const detail = errors.map((item) => item.error).filter(Boolean).join("、");
-    if (data.game_count) {
+    if (!data.fetched_at) {
+      parts.push(detail ? `本次刷新失败，尚未取到比赛：${detail}` : "本次刷新失败，尚未取到比赛");
+    } else if (data.game_count) {
       parts.push(detail ? `本次刷新失败，仍显示上次取到的比赛：${detail}` : "本次刷新失败，仍显示上次取到的比赛");
     } else {
-      parts.push(detail ? `本次刷新失败，尚未取到比赛：${detail}` : "本次刷新失败，尚未取到比赛");
+      parts.push(detail ? `本次刷新失败，仍显示上次取到的空赛程：${detail}` : "本次刷新失败，仍显示上次取到的空赛程");
     }
   } else if (errors.length) {
     const days = errors.map((item) => item.day).filter(Boolean);
+    const persistErrors = errors.map((item) => item.persist).filter(Boolean);
     if (days.length && !(data.game_count || 0)) {
       parts.push(`赛程未取到：${days.join("、")}`);
     } else if (days.length) {
       parts.push(`部分赛程未取到：${days.join("、")}`);
-    } else {
+    }
+    if (persistErrors.length) {
+      parts.push(`赛程已更新，本地快照未写入：${persistErrors.join("、")}`);
+    } else if (!days.length) {
       const detail = errors.map((item) => item.error).filter(Boolean).join("、");
       parts.push(detail ? `赛程读取不完整：${detail}` : "赛程读取不完整");
     }
