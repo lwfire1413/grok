@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -267,11 +268,17 @@ def recent_metrics(team_id: str, team_name: str, tipoff: datetime) -> dict[str, 
     }
 
 
-def attach_box_metrics(recent: dict[str, Any]) -> dict[str, Any]:
+def attach_box_metrics(recent: dict[str, Any], run_id: int) -> dict[str, Any]:
     games = recent.get("games") or []
     if not games:
         return recent
+    if not _metrics_run_current(run_id):
+        return recent
+
     def load(game: dict[str, Any]) -> dict[str, Any]:
+        if not _metrics_run_current(run_id):
+            game["box_ok"] = False
+            return game
         try:
             summary = fetch_json(f"{BASE}/summary?event={game['id']}")
             totals = box_totals(summary, recent["team_id"])
@@ -283,10 +290,11 @@ def attach_box_metrics(recent: dict[str, Any]) -> dict[str, Any]:
         except (urllib.error.URLError, TimeoutError, OSError):
             game["box_ok"] = False
         return game
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [pool.submit(load, game) for game in games]
-        for future in as_completed(futures):
-            future.result()
+
+    for game in games:
+        if not _metrics_run_current(run_id):
+            break
+        load(game)
     poss_games = [game for game in games if game.get("possessions")]
     if poss_games:
         recent["avg_possessions"] = sum(game["possessions"] for game in poss_games) / len(poss_games)
@@ -651,6 +659,20 @@ def league_teams() -> list[dict[str, str]]:
 
 
 _METRICS_CACHE: dict[str, Any] = {"at": None, "teams": {}}
+_METRICS_RUN_ID = 0
+_METRICS_RUN_LOCK = threading.Lock()
+
+
+def _begin_metrics_run() -> int:
+    global _METRICS_RUN_ID
+    with _METRICS_RUN_LOCK:
+        _METRICS_RUN_ID += 1
+        return _METRICS_RUN_ID
+
+
+def _metrics_run_current(run_id: int) -> bool:
+    with _METRICS_RUN_LOCK:
+        return run_id == _METRICS_RUN_ID
 _ROSTER_CACHE: dict[str, dict[str, str]] = {}
 _ROSTER_EXPERIENCE: dict[str, dict[str, int]] = {}
 METRICS_CACHE_SECONDS = 600
@@ -704,10 +726,17 @@ def cached_metrics_ready(as_of: datetime) -> dict[str, dict[str, Any]] | None:
     return cached
 
 
+def _team_metrics_for_run(team: dict[str, Any], as_of: datetime, run_id: int) -> dict[str, Any]:
+    if not _metrics_run_current(run_id):
+        return {"id": team["id"], "error": "stale metrics run"}
+    return attach_box_metrics(recent_metrics(team["id"], team["name"], as_of), run_id)
+
+
 def league_metrics(as_of: datetime) -> dict[str, dict[str, Any]]:
     ready = cached_metrics_ready(as_of)
     if ready is not None:
         return ready
+    run_id = _begin_metrics_run()
     cached = dict(_METRICS_CACHE.get("teams") or {})
     try:
         teams = league_teams()
@@ -729,7 +758,7 @@ def league_metrics(as_of: datetime) -> dict[str, dict[str, Any]]:
         pool = ThreadPoolExecutor(max_workers=6)
         try:
             futures = {
-                pool.submit(attach_box_metrics, recent_metrics(team["id"], team["name"], as_of)): team["id"]
+                pool.submit(_team_metrics_for_run, team, as_of, run_id): team["id"]
                 for team in pending
             }
             done, not_done = wait(futures.keys(), timeout=METRICS_BATCH_TIMEOUT)
