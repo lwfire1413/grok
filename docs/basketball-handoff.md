@@ -1,6 +1,6 @@
 # 篮球分析系统交接
 
-更新时间：2026-12-23 18:25 北京时间  
+更新时间：2026-12-23 18:40 北京时间  
 当前分支：`cursor/nba-live-board-85e3`  
 交接以本文件与仓库最新代码提交为准。  
 PR：https://github.com/lwfire1413/grok/pull/3  
@@ -38,7 +38,8 @@ PR：https://github.com/lwfire1413/grok/pull/3
 - ESPN scoreboard `dates=20261222` 完场比分与账本 `final_total` 一致（见上）。
 - 代码已修审查中 4 项：让分 UI 改「让分倾向」、盘口列改「主队净胜」换算（`market_home_margin`）、后卫位置统一 `PG`/`SG`→`G`、赛前 starter 用领袖+位置启发式。
 - 刷新循环：slate 先落库；`status` 保持 `refreshing` 直至赛前/账本完成；`league_metrics` 有批次超时、run id 失效与缓存回退，避免整轮卡死。
-- 单元测试：**33 项通过**（含 `nba.test_positions`）。
+- 单元测试：**36 项通过**（含 `nba.test_positions`、`nba.test_teams`）。
+- 2026-12-23 18:34 北京时间本机 `/api/status`：15 场未开赛全部带有赛前判断。页面球队改为中文，内部仍保留英文名给 ESPN 匹配。搜索接受中文、英文、缩写。
 - PR #3 当前 head **`26b20c7`**，2026-12-23 18:25 北京时间检查：Approval、Bugbot（无新问题）、Security 均为 **success**。
 
 ## 4. 推测，尚未当作事实
@@ -54,6 +55,7 @@ PR：https://github.com/lwfire1413/grok/pull/3
 ## 6. 已完成内容
 
 - NBA 本机终端、自有赛前模型、赛中信号骨架、赛前锁定与完场复盘账本。
+- 球队中文呈现，以及中文/英文/缩写搜索打通。
 - 昨晚三场观望结论的账本结算。
 - 模型/UI/位置口径修复与刷新韧性。
 

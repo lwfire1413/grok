@@ -15,6 +15,7 @@ from nba.odds_history import load_history, movement, record_snapshots
 from nba.official_injuries import fetch_official_injuries, injuries_for_matchup
 from nba.pregame import build_pregame
 from nba.review import load_ledger, update_ledger
+from nba.teams import present_game, present_pregame
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -57,13 +58,13 @@ def snapshot() -> dict:
             },
             "pregame_error": (_state.get("pregame") or {}).get("error"),
             "games": [
-                {
+                present_game({
                     **{k: v for k, v in game.items() if k not in ("box", "injuries")},
-                    "pregame": pregame_games.get(str(game.get("id"))),
+                    "pregame": present_pregame(pregame_games.get(str(game.get("id")))),
                     "live": live_games.get(str(game.get("id"))),
                     "review": ledger_games.get(str(game.get("id"))),
                     "odds_move": movement(odds_history.get(str(game.get("id"))) or []),
-                }
+                })
                 for game in _state["games"]
             ],
         }
@@ -123,7 +124,7 @@ def game_detail(game_id: str) -> dict | None:
                             "source": "NBA official injury report",
                         })
                         seen.add(player.lower())
-                return {
+                return present_game({
                     **game,
                     "injuries": injuries,
                     "pregame": pregame_games.get(str(game_id)),
@@ -138,7 +139,7 @@ def game_detail(game_id: str) -> dict | None:
                         "source": official.get("source"),
                         "error": official.get("error"),
                     },
-                }
+                })
     return None
 
 

@@ -2,10 +2,33 @@ const listEl = document.getElementById("gameList");
 const detailEl = document.getElementById("gameDetail");
 const statusLine = document.getElementById("statusLine");
 const refreshBtn = document.getElementById("refreshBtn");
+const searchEl = document.getElementById("gameSearch");
 let selectedId = null;
 let selectionLost = false;
 let lostId = null;
 let pollTimer = null;
+let latestGames = [];
+let searchQuery = "";
+
+function teamLabel(side) {
+  return (side && (side.name_zh || side.name)) || "";
+}
+
+function gameMatches(game, query) {
+  const needle = String(query || "").trim().toLowerCase();
+  if (!needle) return true;
+  const away = game.away || {};
+  const home = game.home || {};
+  const blob = [away.search, home.search, away.name, home.name, away.name_zh, home.name_zh, away.abbr, home.abbr]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return blob.includes(needle);
+}
+
+function visibleGames(games) {
+  return (games || []).filter((game) => gameMatches(game, searchQuery));
+}
 
 const STATS = [
   ["fieldGoalPct", "投篮命中率"],
@@ -42,6 +65,7 @@ function scoreText(game, side) {
 }
 
 function renderList(games, status) {
+  const shown = visibleGames(games);
   if (!games.length) {
     const waiting = status === "starting" || status === "refreshing";
     listEl.innerHTML = waiting
@@ -49,12 +73,16 @@ function renderList(games, status) {
       : '<p class="empty" style="padding:16px">当前窗口没有取到比赛。</p>';
     return;
   }
-  listEl.innerHTML = games.map((game) => {
+  if (!shown.length) {
+    listEl.innerHTML = '<p class="empty" style="padding:16px">没有匹配的球队。可搜中文、英文或缩写。</p>';
+    return;
+  }
+  listEl.innerHTML = shown.map((game) => {
     const home = game.home || {};
     const away = game.away || {};
     const active = game.id === selectedId ? " active" : "";
     return `<button class="game${active}" data-id="${game.id}">
-      <strong>${away.name || ""} ${scoreText(game, away)} : ${scoreText(game, home)} ${home.name || ""}</strong>
+      <strong>${teamLabel(away)} ${scoreText(game, away)} : ${scoreText(game, home)} ${teamLabel(home)}</strong>
       <span>${stateLabel(game)} · ${formatTime(game.tipoff)}${gameHint(game)}</span>
     </button>`;
   }).join("");
@@ -91,18 +119,18 @@ function renderDetail(game) {
   const reviewHtml = game.completed ? renderReview(review) : "";
   detailEl.innerHTML = `
     <p class="muted">${escapeHtml(stateLabel(game))} · 来源 ESPN</p>
-    <div class="score">${escapeHtml(away.name || "")} ${scoreText(game, away)} : ${scoreText(game, home)} ${escapeHtml(home.name || "")}</div>
+    <div class="score">${escapeHtml(teamLabel(away))} ${scoreText(game, away)} : ${scoreText(game, home)} ${escapeHtml(teamLabel(home))}</div>
     ${pregameHtml}
     ${liveHtml}
     ${reviewHtml}
     <h2>节次得分</h2>
     <table>
-      <thead><tr><th>节次</th><th>${escapeHtml(away.name || "客队")}</th><th>${escapeHtml(home.name || "主队")}</th></tr></thead>
+      <thead><tr><th>节次</th><th>${escapeHtml(teamLabel(away) || "客队")}</th><th>${escapeHtml(teamLabel(home) || "主队")}</th></tr></thead>
       <tbody>${quarters}</tbody>
     </table>
     <h2>技术统计</h2>
     <table>
-      <thead><tr><th>项目</th><th>${escapeHtml(away.name || "客队")}</th><th>${escapeHtml(home.name || "主队")}</th></tr></thead>
+      <thead><tr><th>项目</th><th>${escapeHtml(teamLabel(away) || "客队")}</th><th>${escapeHtml(teamLabel(home) || "主队")}</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <h2>伤病</h2>
@@ -114,9 +142,12 @@ function renderDetail(game) {
 
 function gameHint(game) {
   if (game.state === "pre" && game.pregame && game.pregame.main_direction) {
-    const edge = (game.pregame.model || {}).total_edge;
+    const model = game.pregame.model || {};
+    const edge = model.total_edge;
     const edgeText = edge === null || edge === undefined ? "" : ` ${edge > 0 ? "+" : ""}${Number(edge).toFixed(1)}`;
-    return ` · ${game.pregame.main_direction}${edgeText}`;
+    const modelText = model.model_total == null ? "模型缺失" : `模型 ${Number(model.model_total).toFixed(1)}`;
+    const marketText = model.market_total == null ? "盘口缺失" : `盘口 ${Number(model.market_total).toFixed(1)}`;
+    return ` · ${game.pregame.main_direction}${edgeText} · ${modelText} / ${marketText}`;
   }
   if (game.state === "in" && game.live && game.live.action) return ` · ${game.live.action}`;
   if (game.completed && game.review && game.review.result) return ` · 复盘 ${game.review.result}`;
@@ -152,7 +183,7 @@ function renderPregame(pregame, game) {
       </tbody>
     </table>
     <table>
-      <thead><tr><th>项目</th><th>${escapeHtml(away.name || "客队")}</th><th>${escapeHtml(home.name || "主队")}</th></tr></thead>
+      <thead><tr><th>项目</th><th>${escapeHtml(away.name_zh || away.name || "客队")}</th><th>${escapeHtml(home.name_zh || home.name || "主队")}</th></tr></thead>
       <tbody>
         <tr><td>估算节奏</td><td>${formatNumber(away.avg_possessions)}</td><td>${formatNumber(home.avg_possessions)}</td></tr>
         <tr><td>估算 ORtg / DRtg</td><td>${formatPair(away.ortg, away.drtg)}</td><td>${formatPair(home.ortg, home.drtg)}</td></tr>
@@ -311,6 +342,7 @@ async function loadStatus() {
   try {
     const data = await (await fetch("/api/status")).json();
     const games = data.games || [];
+    latestGames = games;
     statusLine.textContent = statusText(data);
     if (selectionLost && lostId && games.some((game) => String(game.id) === String(lostId))) {
       selectedId = lostId;
@@ -320,7 +352,11 @@ async function loadStatus() {
     if (selectedId && !games.some((game) => String(game.id) === String(selectedId))) {
       clearSelection("这场比赛已不在当前窗口。");
     }
-    if (!selectedId && !selectionLost && games[0]) selectedId = games[0].id;
+    if (!selectedId && !selectionLost) {
+      const shown = visibleGames(games);
+      const upcoming = shown.find((game) => game.state === "pre") || shown[0];
+      if (upcoming) selectedId = upcoming.id;
+    }
     renderList(games, data.status);
     if (selectedId) await loadDetail(selectedId);
     schedulePoll(data.status);
@@ -352,6 +388,16 @@ listEl.addEventListener("click", async (event) => {
   lostId = null;
   renderList((await (await fetch("/api/status")).json()).games || []);
   await loadDetail(selectedId);
+});
+
+searchEl.addEventListener("input", () => {
+  searchQuery = searchEl.value || "";
+  const shown = visibleGames(latestGames);
+  if (selectedId && !shown.some((game) => String(game.id) === String(selectedId))) {
+    selectedId = shown[0] ? shown[0].id : null;
+  }
+  renderList(latestGames);
+  if (selectedId) loadDetail(selectedId);
 });
 
 refreshBtn.addEventListener("click", async () => {

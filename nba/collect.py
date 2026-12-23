@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from nba.teams import attach_team_display
+
 UA = "Mozilla/5.0 (compatible; grok-nba-board/0.1; research)"
 BASE = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba"
 SLATE_TZ = ZoneInfo("America/New_York")
@@ -114,13 +116,13 @@ def team_side(side: dict[str, Any]) -> dict[str, Any]:
     periods = []
     for line in side.get("linescores") or []:
         periods.append(line.get("displayValue") or str(line.get("value") or ""))
-    return {
+    return attach_team_display({
         "id": str(team.get("id") or ""),
         "name": team.get("displayName") or team.get("name"),
         "abbr": team.get("abbreviation"),
         "score": side.get("score"),
         "periods": periods,
-    }
+    })
 
 
 def parse_box(summary: dict[str, Any]) -> dict[str, Any]:
