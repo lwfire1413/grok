@@ -1,6 +1,6 @@
 # 篮球分析系统交接
 
-更新时间：2026-12-23 18:10 北京时间  
+更新时间：2026-12-23 18:25 北京时间  
 当前分支：`cursor/nba-live-board-85e3`  
 交接以本文件与仓库最新代码提交为准。  
 PR：https://github.com/lwfire1413/grok/pull/3  
@@ -37,8 +37,9 @@ PR：https://github.com/lwfire1413/grok/pull/3
   - 独行侠 @ 勇士：246，锁定盘 227.5。
 - ESPN scoreboard `dates=20261222` 完场比分与账本 `final_total` 一致（见上）。
 - 代码已修审查中 4 项：让分 UI 改「让分倾向」、盘口列改「主队净胜」换算（`market_home_margin`）、后卫位置统一 `PG`/`SG`→`G`、赛前 starter 用领袖+位置启发式。
-- 刷新循环：`refresh()` 在拉完 slate 后先发布 `ready`，`league_metrics` 单队拉取超时 45s 回退缓存，避免整轮刷新卡死。
+- 刷新循环：slate 先落库；`status` 保持 `refreshing` 直至赛前/账本完成；`league_metrics` 有批次超时、run id 失效与缓存回退，避免整轮卡死。
 - 单元测试：**33 项通过**（含 `nba.test_positions`）。
+- PR #3 当前 head **`26b20c7`**，2026-12-23 18:25 北京时间检查：Approval、Bugbot（无新问题）、Security 均为 **success**。
 
 ## 4. 推测，尚未当作事实
 
