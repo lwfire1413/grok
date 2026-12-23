@@ -38,6 +38,8 @@ TEAMS: dict[str, dict[str, Any]] = {
     "WSH": {"zh": "奇才", "en": "Washington Wizards", "aliases": ["was", "washington", "wizards", "华盛顿", "奇才"]},
 }
 
+ABBR_CODES = {abbr.lower() for abbr in TEAMS}
+ABBR_CODES.update({"gsw", "nyk", "nop", "sas", "uta", "was"})
 _EN_TO_ABBR = {row["en"].lower(): abbr for abbr, row in TEAMS.items()}
 _ALIAS_TO_ABBR: dict[str, str] = {}
 for abbr, row in TEAMS.items():
@@ -104,10 +106,10 @@ def team_matches_query(team: dict[str, Any], query: str) -> bool:
     keys = search_keys(team)
     if needle in keys:
         return True
-    short_ascii = needle.isascii() and len(needle) <= 3
-    if short_ascii:
+    # A full abbreviation must stay exact, otherwise SA would also hit Sacramento.
+    if needle in ABBR_CODES:
         return False
-    return any(needle in key or key.startswith(needle) for key in keys)
+    return any(key.startswith(needle) for key in keys)
 
 
 def matches_query(game: dict[str, Any], query: str) -> bool:

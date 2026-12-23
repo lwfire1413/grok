@@ -26,12 +26,18 @@ function teamKeys(side) {
     .filter(Boolean);
 }
 
+const ABBR_CODES = new Set([
+  "atl", "bos", "bkn", "cha", "chi", "cle", "dal", "den", "det", "gs", "gsw",
+  "hou", "ind", "lac", "lal", "mem", "mia", "mil", "min", "no", "nop", "ny",
+  "nyk", "okc", "orl", "phi", "phx", "por", "sac", "sa", "sas", "tor", "utah",
+  "uta", "wsh", "was",
+]);
+
 function teamMatches(side, needle) {
   const keys = teamKeys(side || {});
   if (keys.includes(needle)) return true;
-  const shortAscii = /^[a-z0-9]+$/.test(needle) && needle.length <= 3;
-  if (shortAscii) return false;
-  return keys.some((key) => key.includes(needle) || key.startsWith(needle));
+  if (ABBR_CODES.has(needle)) return false;
+  return keys.some((key) => key.startsWith(needle));
 }
 
 function gameMatches(game, query) {

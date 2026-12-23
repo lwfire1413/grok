@@ -30,6 +30,13 @@ class TeamNameTests(unittest.TestCase):
         self.assertFalse(matches_query(hawks, "LA"))
         self.assertTrue(matches_query(lakers, "LA"))
         self.assertTrue(matches_query(spurs, "马刺"))
+        sixers = {"away": {"abbr": "PHI", "name": "Philadelphia 76ers"}, "home": {"abbr": "BOS", "name": "Boston Celtics"}}
+        suns = {"away": {"abbr": "PHX", "name": "Phoenix Suns"}, "home": {"abbr": "DEN", "name": "Denver Nuggets"}}
+        self.assertTrue(matches_query(sixers, "76"))
+        self.assertTrue(matches_query(suns, "sun"))
+        celtics = {"away": {"abbr": "BOS", "name": "Boston Celtics"}, "home": {"abbr": "NY", "name": "New York Knicks"}}
+        self.assertTrue(matches_query(celtics, "cel"))
+        self.assertFalse(matches_query(suns, "cel"))
 
     def test_present_game_keeps_english_and_shows_chinese(self) -> None:
         presented = present_game({
