@@ -275,37 +275,43 @@ def attach_box_metrics(recent: dict[str, Any], run_id: int) -> dict[str, Any]:
     if not _metrics_run_current(run_id):
         return recent
 
-    def load(game: dict[str, Any]) -> dict[str, Any]:
+    def load(row: dict[str, Any]) -> dict[str, Any]:
         if not _metrics_run_current(run_id):
-            game["box_ok"] = False
-            return game
+            row["box_ok"] = False
+            return row
         try:
-            summary = fetch_json(f"{BASE}/summary?event={game['id']}")
+            summary = fetch_json(f"{BASE}/summary?event={row['id']}")
             totals = box_totals(summary, recent["team_id"])
             if totals:
-                game["possessions"] = estimate_possessions(totals["fga"], totals["orb"], totals["tov"], totals["fta"])
-                game["box_ok"] = True
+                row["possessions"] = estimate_possessions(totals["fga"], totals["orb"], totals["tov"], totals["fta"])
+                row["box_ok"] = True
             else:
-                game["box_ok"] = False
+                row["box_ok"] = False
         except (urllib.error.URLError, TimeoutError, OSError):
-            game["box_ok"] = False
-        return game
+            row["box_ok"] = False
+        return row
 
+    rows = [dict(game) for game in games]
     pool = ThreadPoolExecutor(max_workers=BOX_FETCH_WORKERS)
+    finished_ids: set[str] = set()
     try:
-        futures = {pool.submit(load, game): game for game in games}
+        futures = {pool.submit(load, row): row["id"] for row in rows}
         done, not_done = wait(futures.keys(), timeout=BOX_BATCH_SECONDS)
         for future in done:
             try:
-                future.result()
+                row = future.result()
+                finished_ids.add(str(row["id"]))
             except (urllib.error.URLError, TimeoutError, OSError):
-                pass
+                finished_ids.add(str(futures[future]))
         for future in not_done:
             future.cancel()
-            futures[future]["box_ok"] = False
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-    poss_games = [game for game in games if game.get("possessions")]
+    poss_games = [
+        row
+        for row in rows
+        if str(row.get("id")) in finished_ids and row.get("possessions")
+    ]
     if poss_games:
         recent["avg_possessions"] = sum(game["possessions"] for game in poss_games) / len(poss_games)
         recent["ortg"] = 100 * sum(game["points_for"] for game in poss_games) / sum(game["possessions"] for game in poss_games)
