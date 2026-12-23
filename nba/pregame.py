@@ -291,10 +291,20 @@ def attach_box_metrics(recent: dict[str, Any], run_id: int) -> dict[str, Any]:
             game["box_ok"] = False
         return game
 
-    for game in games:
-        if not _metrics_run_current(run_id):
-            break
-        load(game)
+    pool = ThreadPoolExecutor(max_workers=BOX_FETCH_WORKERS)
+    try:
+        futures = {pool.submit(load, game): game for game in games}
+        done, not_done = wait(futures.keys(), timeout=BOX_BATCH_SECONDS)
+        for future in done:
+            try:
+                future.result()
+            except (urllib.error.URLError, TimeoutError, OSError):
+                pass
+        for future in not_done:
+            future.cancel()
+            futures[future]["box_ok"] = False
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     poss_games = [game for game in games if game.get("possessions")]
     if poss_games:
         recent["avg_possessions"] = sum(game["possessions"] for game in poss_games) / len(poss_games)
@@ -677,7 +687,9 @@ _ROSTER_CACHE: dict[str, dict[str, str]] = {}
 _ROSTER_EXPERIENCE: dict[str, dict[str, int]] = {}
 METRICS_CACHE_SECONDS = 600
 TEAM_METRICS_TIMEOUT = 45
-METRICS_BATCH_TIMEOUT = max(TEAM_METRICS_TIMEOUT, TEAM_METRICS_TIMEOUT * min(4, 30))
+METRICS_BATCH_TIMEOUT = TEAM_METRICS_TIMEOUT * 4
+BOX_FETCH_WORKERS = 2
+BOX_BATCH_SECONDS = 28
 
 
 def metrics_incomplete(team: dict[str, Any]) -> bool:
@@ -761,7 +773,8 @@ def league_metrics(as_of: datetime) -> dict[str, dict[str, Any]]:
                 pool.submit(_team_metrics_for_run, team, as_of, run_id): team["id"]
                 for team in pending
             }
-            done, not_done = wait(futures.keys(), timeout=METRICS_BATCH_TIMEOUT)
+            batch_timeout = min(360, max(METRICS_BATCH_TIMEOUT, len(pending) * 10))
+            done, not_done = wait(futures.keys(), timeout=batch_timeout)
             for future in done:
                 team_id = futures[future]
                 try:
