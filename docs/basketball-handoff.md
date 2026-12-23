@@ -2,7 +2,8 @@
 
 更新时间：2026-12-23 17:50 北京时间  
 当前分支：`cursor/nba-live-board-85e3`  
-当前提交：`56e293ded627e92b9f69aa35718419cd2e936069`  
+分析代码提交：`56e293ded627e92b9f69aa35718419cd2e936069`  
+交接文件以本文件当前内容为准，提交号以仓库最新 docs 提交为准。  
 PR：https://github.com/lwfire1413/grok/pull/3  
 方案正文：`docs/basketball-system.md`
 
@@ -32,7 +33,7 @@ PR：https://github.com/lwfire1413/grok/pull/3
 
 来源和数字如下。未写入账本的推算单独标明。
 
-- 代码版本是 `56e293d`，提交说明为 “Add our own pregame projection and compare it with the public line.”
+- 分析代码版本是 `56e293d`，提交说明为 “Add our own pregame projection and compare it with the public line.” 交接文件随后提交为 `8032a04`。
 - PR #3 仍为 open，head 为 `56e293d`，GitHub 显示 mergeable clean。
 - 2026-12-23 17:48 北京时间检查时，本机 `python3 -m nba.server` 进程仍在，但 `/api/status` 的 `fetched_at` 停在 `2026-12-22T14:21:15Z`，即 2026-12-22 22:21 北京时间。页面仍把当晚三场显示为未开赛。
 - `data/nba-ledger.json` 的 `updated_at` 同为 `2026-12-22T14:21:18Z`。三场都已锁定，但都没有 `settled_at`。
