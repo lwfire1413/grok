@@ -726,7 +726,8 @@ def league_metrics(as_of: datetime) -> dict[str, dict[str, Any]]:
         else:
             pending.append(team)
     if pending:
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        pool = ThreadPoolExecutor(max_workers=6)
+        try:
             futures = {
                 pool.submit(attach_box_metrics, recent_metrics(team["id"], team["name"], as_of)): team["id"]
                 for team in pending
@@ -748,6 +749,8 @@ def league_metrics(as_of: datetime) -> dict[str, dict[str, Any]]:
                     "id": team_id,
                     "error": "team metrics timeout",
                 }
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
     rank_metrics(list(team_metrics.values()))
     complete = {team_id: team for team_id, team in team_metrics.items() if not metrics_incomplete(team)}
     _METRICS_CACHE["teams"] = complete
