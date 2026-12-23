@@ -6,7 +6,7 @@ import json
 import re
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -655,6 +655,7 @@ _ROSTER_CACHE: dict[str, dict[str, str]] = {}
 _ROSTER_EXPERIENCE: dict[str, dict[str, int]] = {}
 METRICS_CACHE_SECONDS = 600
 TEAM_METRICS_TIMEOUT = 45
+METRICS_BATCH_TIMEOUT = max(TEAM_METRICS_TIMEOUT, TEAM_METRICS_TIMEOUT * min(4, 30))
 
 
 def metrics_incomplete(team: dict[str, Any]) -> bool:
@@ -730,13 +731,23 @@ def league_metrics(as_of: datetime) -> dict[str, dict[str, Any]]:
                 pool.submit(attach_box_metrics, recent_metrics(team["id"], team["name"], as_of)): team["id"]
                 for team in pending
             }
-            for future in as_completed(futures):
+            done, not_done = wait(futures.keys(), timeout=METRICS_BATCH_TIMEOUT)
+            for future in done:
                 team_id = futures[future]
                 try:
-                    team_metrics[team_id] = future.result(timeout=TEAM_METRICS_TIMEOUT)
-                except FutureTimeout:
-                    fallback = cached.get(team_id) or {"id": team_id, "error": "team metrics timeout"}
-                    team_metrics[team_id] = fallback
+                    team_metrics[team_id] = future.result()
+                except (OSError, ValueError, urllib.error.URLError):
+                    team_metrics[team_id] = cached.get(team_id) or {
+                        "id": team_id,
+                        "error": "team metrics failed",
+                    }
+            for future in not_done:
+                future.cancel()
+                team_id = futures[future]
+                team_metrics[team_id] = cached.get(team_id) or {
+                    "id": team_id,
+                    "error": "team metrics timeout",
+                }
     rank_metrics(list(team_metrics.values()))
     complete = {team_id: team for team_id, team in team_metrics.items() if not metrics_incomplete(team)}
     _METRICS_CACHE["teams"] = complete
