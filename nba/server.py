@@ -158,6 +158,7 @@ def refresh() -> None:
             _state["fetched_at"] = slate["fetched_at"]
             _state["errors"] = list(slate["errors"])
             _state["games"] = slate["games"]
+            _state["status"] = "ready"
         try:
             official = fetch_official_injuries()
         except Exception as exc:

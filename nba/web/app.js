@@ -141,14 +141,14 @@ function renderPregame(pregame, game) {
     <h2>赛前判断</h2>
     <div class="verdict">
       <strong>${escapeHtml(pregame.main_direction || "观望")}</strong>
-      <span>置信度 ${escapeHtml(pregame.confidence || "低")} · 建议 ${escapeHtml(pregame.action || "观望")} · 胜负侧 ${escapeHtml(pregame.side_view || model.side_view || "观望")}</span>
+      <span>置信度 ${escapeHtml(pregame.confidence || "低")} · 建议 ${escapeHtml(pregame.action || "观望")} · 让分倾向 ${escapeHtml(pregame.side_view || model.side_view || "观望")}</span>
     </div>
     ${condition}
     <table>
       <thead><tr><th>我们的判断</th><th>模型</th><th>盘口对照</th><th>差值</th></tr></thead>
       <tbody>
         <tr><td>预期总分</td><td>${formatLine(model.model_total)}</td><td>${formatLine(model.market_total)}</td><td>${formatLine(model.total_edge)}</td></tr>
-        <tr><td>预期主队分差</td><td>${formatLine(model.model_margin_home)}</td><td>${formatLine(model.market_spread_home)}</td><td>${formatLine(model.spread_edge)}</td></tr>
+        <tr><td>主队净胜（模型 / 盘口换算）</td><td>${formatLine(model.model_margin_home)}</td><td>${formatLine(model.market_home_margin)}</td><td>${formatLine(model.spread_edge)}</td></tr>
       </tbody>
     </table>
     <table>

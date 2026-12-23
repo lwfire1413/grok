@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from nba.positions import is_center, is_guard, normalize_pos
+
 HOME_COURT = 2.5
 TOTAL_EDGE = 3.0
 SPREAD_EDGE = 2.5
@@ -40,19 +42,19 @@ def injury_penalty(
             score += 4
         if item.get("starter"):
             score += 2
-        if item.get("position") == "C":
+        if is_center(item.get("position")):
             score += 1
         # More NBA experience breaks ties so a longer-tenured center is preferred over a newer backup.
         tie = experience.get(name) or 0
         ranked.append((score, tie, item))
     ranked.sort(key=lambda pair: (pair[0], pair[1]), reverse=True)
     primary = ranked[0][2]
-    position = primary.get("position") or ""
+    position = normalize_pos(primary.get("position") or "")
     name = primary.get("player") or "未知球员"
-    if position == "C":
+    if is_center(position):
         penalty = CENTER_OUT
         role = "内线"
-    elif position == "G":
+    elif is_guard(position):
         penalty = GUARD_OUT
         role = "后卫"
     else:
@@ -150,10 +152,13 @@ def project_matchup(
         notes.append("公开总分盘口缺失，总分只保留模型预期")
     elif total_edge is not None:
         notes.append(f"模型总分 {model_total:.1f}，盘口 {market_total:.1f}，差值 {total_edge:+.1f}")
+    market_home_margin = None if market_spread is None else -market_spread
     if market_spread is None:
-        notes.append("公开让分盘口缺失，胜负侧只保留模型分差")
+        notes.append("公开让分盘口缺失，让分倾向只保留模型分差")
     elif spread_edge is not None:
-        notes.append(f"模型主队分差 {model_margin_home:+.1f}，盘口 {market_spread:+.1f}，差值 {spread_edge:+.1f}")
+        notes.append(
+            f"模型主队净胜 {model_margin_home:+.1f}，盘口隐含主队净胜 {market_home_margin:+.1f}，差值 {spread_edge:+.1f}"
+        )
 
     return {
         "ready": True,
@@ -165,6 +170,7 @@ def project_matchup(
         "model_margin_home": model_margin_home,
         "market_total": market_total,
         "market_spread_home": market_spread,
+        "market_home_margin": market_home_margin,
         "total_edge": total_edge,
         "spread_edge": spread_edge,
         "total_view": total_view,

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from nba.positions import is_guard
+
 
 def pct(value: Any) -> float | None:
     if value is None or value == "":
@@ -90,7 +92,7 @@ def evaluate_live(game: dict[str, Any], locked: dict[str, Any] | None = None) ->
         skeleton_pg_out = False
         for side in ("away", "home"):
             for item in (locked_teams.get(side) or {}).get("skeleton_injuries") or []:
-                if item.get("is_out") and item.get("position") == "G":
+                if item.get("is_out") and is_guard(item.get("position")):
                     skeleton_pg_out = True
         if skeleton_pg_out:
             signals.append("R14 核心后卫缺阵且比分焦灼，末节防停滞")

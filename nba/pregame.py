@@ -6,12 +6,13 @@ import json
 import re
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from nba.collect import BASE, SLATE_TZ, fetch_json
 from nba.model import decide_total, project_matchup
+from nba.positions import is_center, is_guard, likely_starter, normalize_pos
 
 RECENT_LIMIT = 10
 PACE_FAST_RANK = 10
@@ -355,7 +356,7 @@ def in_bottom(team: dict[str, Any], key: str, n: int) -> bool:
 
 def rim_protector_questionable(group: dict[str, list[dict[str, Any]]], leaders: dict[str, str]) -> bool:
     for item in (group.get("skeleton") or []) + (group.get("rotation") or []):
-        if not item.get("is_questionable") or item.get("position") != "C":
+        if not item.get("is_questionable") or not is_center(item.get("position")):
             continue
         if item.get("starter") or item.get("player") == leaders.get("leading_rebounder"):
             return True
@@ -363,7 +364,10 @@ def rim_protector_questionable(group: dict[str, list[dict[str, Any]]], leaders: 
 
 
 def interior_core_out(group: dict[str, list[dict[str, Any]]]) -> bool:
-    return any(item.get("is_out") and item.get("position") == "C" for item in (group.get("skeleton") or []) + (group.get("rotation") or []))
+    return any(
+        item.get("is_out") and is_center(item.get("position"))
+        for item in (group.get("skeleton") or []) + (group.get("rotation") or [])
+    )
 
 
 def classify_skeleton(injuries: list[dict[str, Any]], leaders: dict[str, str], players: dict[str, dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -377,11 +381,13 @@ def classify_skeleton(injuries: list[dict[str, Any]], leaders: dict[str, str], p
         player = players.get(name) or {}
         if not position:
             position = player.get("position") or ""
+        position = normalize_pos(position)
         is_leader = name in {leaders.get("leading_scorer"), leaders.get("leading_playmaker"), leaders.get("leading_rebounder")}
+        starter = likely_starter(position, name, leaders, player)
         is_skeleton = (
             is_leader
-            or position == "C"
-            or (position == "G" and (player.get("starter") or name == leaders.get("leading_playmaker")))
+            or is_center(position)
+            or (is_guard(position) and starter)
         )
         target = skeleton if is_skeleton else rotation
         target.append({
@@ -390,7 +396,7 @@ def classify_skeleton(injuries: list[dict[str, Any]], leaders: dict[str, str], p
             "is_skeleton": is_skeleton,
             "is_questionable": "day-to-day" in status or "gtd" in fantasy or "questionable" in status or "questionable" in fantasy,
             "is_out": is_unavailable(status, fantasy),
-            "starter": bool(player.get("starter")),
+            "starter": starter,
         })
     return {"skeleton": skeleton, "rotation": rotation}
 
@@ -446,7 +452,7 @@ def overlay_official_injuries(
         known_positions = positions or {}
         merged.setdefault(target, []).append({
             "player": player,
-            "position": known_positions.get(player) or "",
+            "position": normalize_pos(known_positions.get(player) or ""),
             "status": row.get("status") or "未知",
             "fantasy_status": row.get("status") or "",
             "reason": row.get("reason") or "未注明",
@@ -506,7 +512,7 @@ def evaluate_game(
     if odds["total_open"] is not None and odds["total_close"] is not None and odds["total_close"] - odds["total_open"] >= 1.5:
         over_switches.append("总分盘口明显上移")
     if in_bottom(away, "ortg", 10) and in_bottom(home, "ortg", 10):
-        if any(item.get("is_out") and item.get("position") == "G" for item in away_class["skeleton"] + home_class["skeleton"]):
+        if any(item.get("is_out") and is_guard(item.get("position")) for item in away_class["skeleton"] + home_class["skeleton"]):
             under_switches.append("双方进攻后段且核心后卫缺阵")
     if in_bottom(away, "avg_possessions", 10) and in_bottom(home, "avg_possessions", 10):
         under_switches.append("双方节奏联盟后10")
@@ -648,6 +654,7 @@ _METRICS_CACHE: dict[str, Any] = {"at": None, "teams": {}}
 _ROSTER_CACHE: dict[str, dict[str, str]] = {}
 _ROSTER_EXPERIENCE: dict[str, dict[str, int]] = {}
 METRICS_CACHE_SECONDS = 600
+TEAM_METRICS_TIMEOUT = 45
 
 
 def metrics_incomplete(team: dict[str, Any]) -> bool:
@@ -725,7 +732,11 @@ def league_metrics(as_of: datetime) -> dict[str, dict[str, Any]]:
             }
             for future in as_completed(futures):
                 team_id = futures[future]
-                team_metrics[team_id] = future.result()
+                try:
+                    team_metrics[team_id] = future.result(timeout=TEAM_METRICS_TIMEOUT)
+                except FutureTimeout:
+                    fallback = cached.get(team_id) or {"id": team_id, "error": "team metrics timeout"}
+                    team_metrics[team_id] = fallback
     rank_metrics(list(team_metrics.values()))
     complete = {team_id: team for team_id, team in team_metrics.items() if not metrics_incomplete(team)}
     _METRICS_CACHE["teams"] = complete
