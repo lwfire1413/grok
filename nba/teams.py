@@ -18,8 +18,8 @@ TEAMS: dict[str, dict[str, Any]] = {
     "GS": {"zh": "勇士", "en": "Golden State Warriors", "aliases": ["gsw", "golden state", "warriors", "金州", "勇士"]},
     "HOU": {"zh": "火箭", "en": "Houston Rockets", "aliases": ["houston", "rockets", "休斯敦", "火箭"]},
     "IND": {"zh": "步行者", "en": "Indiana Pacers", "aliases": ["indiana", "pacers", "印第安纳", "步行者"]},
-    "LAC": {"zh": "快船", "en": "LA Clippers", "aliases": ["clippers", "los angeles clippers", "la clippers", "洛杉矶快船", "快船"]},
-    "LAL": {"zh": "湖人", "en": "Los Angeles Lakers", "aliases": ["lakers", "la lakers", "洛杉矶湖人", "湖人"]},
+    "LAC": {"zh": "快船", "en": "LA Clippers", "aliases": ["la", "clippers", "los angeles clippers", "la clippers", "洛杉矶快船", "快船"]},
+    "LAL": {"zh": "湖人", "en": "Los Angeles Lakers", "aliases": ["la", "lakers", "la lakers", "洛杉矶湖人", "湖人"]},
     "MEM": {"zh": "灰熊", "en": "Memphis Grizzlies", "aliases": ["memphis", "grizzlies", "孟菲斯", "灰熊"]},
     "MIA": {"zh": "热火", "en": "Miami Heat", "aliases": ["miami", "heat", "迈阿密", "热火"]},
     "MIL": {"zh": "雄鹿", "en": "Milwaukee Bucks", "aliases": ["milwaukee", "bucks", "密尔沃基", "雄鹿"]},
@@ -79,27 +79,42 @@ def chinese_name(team: dict[str, Any] | str | None) -> str:
     return str(team or "")
 
 
-def search_blob(team: dict[str, Any]) -> str:
+def search_keys(team: dict[str, Any]) -> list[str]:
     abbr = resolve_abbr(team.get("abbr")) or resolve_abbr(team.get("name"))
-    parts = [
+    keys = [
         str(team.get("name") or ""),
         str(team.get("abbr") or ""),
         chinese_name(team),
     ]
     if abbr:
         row = TEAMS[abbr]
-        parts.extend([row["en"], row["zh"], abbr, *row["aliases"]])
-    return " ".join(parts).lower()
+        keys.extend([row["en"], row["zh"], abbr, *row["aliases"]])
+        keys.extend(row["en"].split())
+    return [str(key).strip().lower() for key in keys if str(key).strip()]
+
+
+def search_blob(team: dict[str, Any]) -> str:
+    return " ".join(search_keys(team))
+
+
+def team_matches_query(team: dict[str, Any], query: str) -> bool:
+    needle = str(query or "").strip().lower()
+    if not needle:
+        return True
+    keys = search_keys(team)
+    if needle in keys:
+        return True
+    short_ascii = needle.isascii() and len(needle) <= 3
+    if short_ascii:
+        return False
+    return any(needle in key or key.startswith(needle) for key in keys)
 
 
 def matches_query(game: dict[str, Any], query: str) -> bool:
     needle = str(query or "").strip().lower()
     if not needle:
         return True
-    away = game.get("away") or {}
-    home = game.get("home") or {}
-    blob = f"{search_blob(away)} {search_blob(home)}"
-    return needle in blob
+    return team_matches_query(game.get("away") or {}, needle) or team_matches_query(game.get("home") or {}, needle)
 
 
 def localize_text(text: str) -> str:
@@ -119,6 +134,7 @@ def attach_team_display(team: dict[str, Any]) -> dict[str, Any]:
     attached["name_en"] = attached.get("name")
     attached["name_zh"] = chinese_name(attached)
     attached["search"] = search_blob(attached)
+    attached["search_keys"] = search_keys(attached)
     return attached
 
 

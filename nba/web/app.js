@@ -14,16 +14,30 @@ function teamLabel(side) {
   return (side && (side.name_zh || side.name)) || "";
 }
 
+function teamKeys(side) {
+  if (side && Array.isArray(side.search_keys) && side.search_keys.length) {
+    return side.search_keys.map((item) => String(item).toLowerCase());
+  }
+  return [side && side.search, side && side.name, side && side.name_zh, side && side.abbr]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function teamMatches(side, needle) {
+  const keys = teamKeys(side || {});
+  if (keys.includes(needle)) return true;
+  const shortAscii = /^[a-z0-9]+$/.test(needle) && needle.length <= 3;
+  if (shortAscii) return false;
+  return keys.some((key) => key.includes(needle) || key.startsWith(needle));
+}
+
 function gameMatches(game, query) {
   const needle = String(query || "").trim().toLowerCase();
   if (!needle) return true;
-  const away = game.away || {};
-  const home = game.home || {};
-  const blob = [away.search, home.search, away.name, home.name, away.name_zh, home.name_zh, away.abbr, home.abbr]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-  return blob.includes(needle);
+  return teamMatches(game.away, needle) || teamMatches(game.home, needle);
 }
 
 function visibleGames(games) {
@@ -146,7 +160,8 @@ function gameHint(game) {
     const edge = model.total_edge;
     const edgeText = edge === null || edge === undefined ? "" : ` ${edge > 0 ? "+" : ""}${Number(edge).toFixed(1)}`;
     const modelText = model.model_total == null ? "模型缺失" : `模型 ${Number(model.model_total).toFixed(1)}`;
-    const marketText = model.market_total == null ? "盘口缺失" : `盘口 ${Number(model.market_total).toFixed(1)}`;
+    const market = model.market_total ?? ((game.pregame.odds || {}).total_close);
+    const marketText = market == null ? "盘口缺失" : `盘口 ${Number(market).toFixed(1)}`;
     return ` · ${game.pregame.main_direction}${edgeText} · ${modelText} / ${marketText}`;
   }
   if (game.state === "in" && game.live && game.live.action) return ` · ${game.live.action}`;
@@ -344,21 +359,31 @@ async function loadStatus() {
     const games = data.games || [];
     latestGames = games;
     statusLine.textContent = statusText(data);
-    if (selectionLost && lostId && games.some((game) => String(game.id) === String(lostId))) {
+    const shown = visibleGames(games);
+    if (selectionLost && lostId && shown.some((game) => String(game.id) === String(lostId))) {
       selectedId = lostId;
       lostId = null;
       selectionLost = false;
     }
-    if (selectedId && !games.some((game) => String(game.id) === String(selectedId))) {
-      clearSelection("这场比赛已不在当前窗口。");
+    if (selectedId && !shown.some((game) => String(game.id) === String(selectedId))) {
+      if (games.some((game) => String(game.id) === String(selectedId))) {
+        selectedId = shown[0] ? shown[0].id : null;
+        if (!selectedId) {
+          detailEl.innerHTML = '<p class="empty">没有匹配的球队。可搜中文、英文或缩写。</p>';
+        }
+      } else {
+        clearSelection("这场比赛已不在当前窗口。");
+      }
     }
     if (!selectedId && !selectionLost) {
-      const shown = visibleGames(games);
       const upcoming = shown.find((game) => game.state === "pre") || shown[0];
       if (upcoming) selectedId = upcoming.id;
     }
     renderList(games, data.status);
     if (selectedId) await loadDetail(selectedId);
+    else if (searchQuery && !shown.length) {
+      detailEl.innerHTML = '<p class="empty">没有匹配的球队。可搜中文、英文或缩写。</p>';
+    }
     schedulePoll(data.status);
   } catch (error) {
     statusLine.textContent = "读取失败，稍后重试";
@@ -371,7 +396,9 @@ async function loadDetail(id) {
   if (!res.ok) {
     if (String(id) === String(selectedId)) {
       clearSelection("这场比赛已不在当前窗口。");
-      renderList((await (await fetch("/api/status")).json()).games || []);
+      const latest = await (await fetch("/api/status")).json();
+      latestGames = latest.games || [];
+      renderList(latestGames);
     }
     return;
   }
@@ -386,18 +413,28 @@ listEl.addEventListener("click", async (event) => {
   selectedId = button.dataset.id;
   selectionLost = false;
   lostId = null;
-  renderList((await (await fetch("/api/status")).json()).games || []);
+  const latest = await (await fetch("/api/status")).json();
+  latestGames = latest.games || [];
+  renderList(latestGames);
   await loadDetail(selectedId);
 });
 
 searchEl.addEventListener("input", () => {
   searchQuery = searchEl.value || "";
+  selectionLost = false;
+  lostId = null;
   const shown = visibleGames(latestGames);
-  if (selectedId && !shown.some((game) => String(game.id) === String(selectedId))) {
-    selectedId = shown[0] ? shown[0].id : null;
+  if (!shown.length) {
+    selectedId = null;
+    renderList(latestGames);
+    detailEl.innerHTML = '<p class="empty">没有匹配的球队。可搜中文、英文或缩写。</p>';
+    return;
+  }
+  if (!selectedId || !shown.some((game) => String(game.id) === String(selectedId))) {
+    selectedId = shown[0].id;
   }
   renderList(latestGames);
-  if (selectedId) loadDetail(selectedId);
+  loadDetail(selectedId);
 });
 
 refreshBtn.addEventListener("click", async () => {

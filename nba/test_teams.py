@@ -20,6 +20,17 @@ class TeamNameTests(unittest.TestCase):
         self.assertTrue(matches_query(game, "BOS"))
         self.assertFalse(matches_query(game, "湖人"))
 
+    def test_short_abbr_does_not_match_unrelated_city(self) -> None:
+        kings = {"away": {"abbr": "SAC", "name": "Sacramento Kings"}, "home": {"abbr": "BOS", "name": "Boston Celtics"}}
+        hawks = {"away": {"abbr": "ATL", "name": "Atlanta Hawks"}, "home": {"abbr": "MIA", "name": "Miami Heat"}}
+        spurs = {"away": {"abbr": "SA", "name": "San Antonio Spurs"}, "home": {"abbr": "BKN", "name": "Brooklyn Nets"}}
+        lakers = {"away": {"abbr": "DEN", "name": "Denver Nuggets"}, "home": {"abbr": "LAL", "name": "Los Angeles Lakers"}}
+        self.assertFalse(matches_query(kings, "SA"))
+        self.assertTrue(matches_query(spurs, "SA"))
+        self.assertFalse(matches_query(hawks, "LA"))
+        self.assertTrue(matches_query(lakers, "LA"))
+        self.assertTrue(matches_query(spurs, "马刺"))
+
     def test_present_game_keeps_english_and_shows_chinese(self) -> None:
         presented = present_game({
             "away": {"abbr": "TOR", "name": "Toronto Raptors"},
