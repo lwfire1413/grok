@@ -660,10 +660,12 @@ def evaluate_game(
             injuries.get(game["home"]["name"], []),
         )
         player_view = matchup_player_view(away_board, home_board)
-        if player_view.get("lean") and player_view.get("lean") != "均势":
+        if player_view.get("strength_gap_away") is not None and player_view.get("lean") not in {None, "均势", "球员评分缺失"}:
             reasons.append(
                 f"球员体系：{player_view['lean']}，可用分差 {player_view.get('strength_gap_away')}"
             )
+        elif player_view.get("lean") == "球员评分缺失":
+            risks.append("球员评分缺失，本场不按可用阵容比较")
         reasons.extend(player_view.get("notes") or [])
     except (OSError, ValueError, TypeError, KeyError) as exc:
         risks.append(f"球员评分未生成：{exc}")

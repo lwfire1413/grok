@@ -41,6 +41,9 @@ class PlayerScoreTests(unittest.TestCase):
         self.assertEqual(status_factor("Questionable"), 0.55)
         self.assertEqual(status_factor("Injured Reserve"), 0.0)
         self.assertEqual(status_factor("Active", "Suspension"), 0.0)
+        self.assertEqual(status_factor("", "OFS"), 0.0)
+        self.assertEqual(status_factor("IR"), 0.0)
+        self.assertEqual(status_factor("O"), 0.0)
         self.assertFalse(is_questionable_status("Probable"))
         self.assertTrue(is_questionable_status("Questionable"))
 
@@ -70,6 +73,7 @@ class PlayerScoreTests(unittest.TestCase):
         self.assertIsNone(board["available_strength"])
         view = matchup_player_view(board, board)
         self.assertEqual(view["lean"], "球员评分缺失")
+        self.assertIsNone(view["strength_gap_away"])
 
 
 if __name__ == "__main__":

@@ -56,7 +56,7 @@ def status_factor(status: str | None, fantasy: str | None = None) -> float:
     if any(token in text for token in ("injured reserve", "suspension", "suspended")):
         return 0.0
     tokens = set(text.replace("/", " ").replace("-", " ").split())
-    if "out" in tokens or text in {"o", "ofs"}:
+    if tokens & {"out", "o", "ofs", "ir"}:
         return 0.0
     if "doubtful" in text:
         return 0.25
@@ -264,28 +264,33 @@ def team_roster(team_id: str) -> list[dict[str, Any]]:
     return rows
 
 
+def form_entry_value(entry: Any) -> float | None:
+    if isinstance(entry, dict):
+        return _num(entry.get("value"))
+    return _num(entry)
+
+
+def form_entry_fresh(entry: Any) -> bool:
+    return isinstance(entry, dict) and bool(entry.get("ok")) and stamp_fresh(entry.get("at"))
+
+
 def recent_form_map(athlete_ids: list[str]) -> dict[str, float | None]:
     load_disk_cache()
     forms = dict(_CACHE.get("forms") or {})
-    fresh = stamp_fresh(_CACHE.get("forms_at"))
-    missing = [
-        athlete_id
-        for athlete_id in athlete_ids
-        if (not fresh) or athlete_id not in forms or forms.get(athlete_id) is None
-    ]
+    missing = [athlete_id for athlete_id in athlete_ids if not form_entry_fresh(forms.get(athlete_id))]
     if missing:
+        now = datetime.now(timezone.utc).isoformat()
         with ThreadPoolExecutor(max_workers=6) as pool:
             futures = {pool.submit(fetch_form, athlete_id): athlete_id for athlete_id in missing}
             for future in as_completed(futures):
                 athlete_id = futures[future]
                 try:
-                    forms[athlete_id] = future.result()
+                    forms[athlete_id] = {"value": future.result(), "at": now, "ok": True}
                 except (OSError, ValueError, TypeError):
                     forms.pop(athlete_id, None)
         _CACHE["forms"] = forms
-        _CACHE["forms_at"] = datetime.now(timezone.utc).isoformat()
         save_disk_cache()
-    return {athlete_id: forms.get(athlete_id) for athlete_id in athlete_ids}
+    return {athlete_id: form_entry_value(forms.get(athlete_id)) for athlete_id in athlete_ids}
 
 
 def injury_status_map(injuries: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
