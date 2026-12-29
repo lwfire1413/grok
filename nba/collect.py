@@ -134,10 +134,29 @@ def parse_box(summary: dict[str, Any]) -> dict[str, Any]:
         stats = {}
         for item in team.get("statistics") or []:
             key = item.get("name")
-            if key in STAT_LABELS:
+            if key:
                 stats[key] = item.get("displayValue")
         out[side] = stats
     return out
+
+
+def game_from_summary(summary: dict[str, Any], game_id: str) -> dict[str, Any]:
+    header = summary.get("header") or {}
+    comp = (header.get("competitions") or [{}])[0]
+    status_block = comp.get("status") or {}
+    event = {
+        "id": str(header.get("id") or game_id),
+        "name": comp.get("description") or comp.get("name") or "",
+        "date": comp.get("date"),
+        "status": status_block,
+        "competitions": [comp],
+    }
+    game = normalize_event(event)
+    game["box"] = parse_box(summary)
+    game["injuries"] = parse_injuries(summary)
+    game["summary_ok"] = True
+    game["missing"] = missing_fields(game)
+    return game
 
 
 def parse_injuries(summary: dict[str, Any]) -> list[dict[str, str]]:

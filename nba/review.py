@@ -7,6 +7,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from nba.collect import BASE, fetch_json, game_from_summary
+from nba.live import evaluate_live
+
 DATA = Path(__file__).resolve().parent.parent / "data"
 PATH = DATA / "nba-ledger.json"
 
@@ -73,6 +76,50 @@ def classify_error(game: dict[str, Any], locked: dict[str, Any], result: str) ->
     return "待归因"
 
 
+def settle_entry(game: dict[str, Any], entry: dict[str, Any], now: str) -> dict[str, Any]:
+    locked = entry.get("locked") or {}
+    total = final_total(game)
+    line = ((locked.get("odds") or {}).get("total_close"))
+    result = settle_direction(locked.get("main_direction"), total, line)
+    entry = dict(entry)
+    entry["settled_at"] = now
+    entry["final_total"] = total
+    entry["line"] = line
+    entry["result"] = result
+    entry["attribution"] = classify_error(game, locked, result)
+    entry["live"] = evaluate_live(game, locked)
+    if not locked:
+        entry["attribution"] = "赛前结论未在开赛前锁定"
+    return entry
+
+
+def settle_out_of_window(ledger: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Settle locked ledger rows whose games are no longer on the 3-day slate."""
+    ledger = dict(ledger or load_ledger())
+    games_map = dict(ledger.get("games") or {})
+    now = datetime.now(timezone.utc).isoformat()
+    for game_id, entry in list(games_map.items()):
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("settled_at") and entry.get("result"):
+            continue
+        locked = entry.get("locked")
+        if not locked:
+            continue
+        try:
+            summary = fetch_json(f"{BASE}/summary?event={game_id}", timeout=20)
+            game = game_from_summary(summary, game_id)
+        except (OSError, ValueError, TypeError):
+            continue
+        if not game.get("completed"):
+            continue
+        games_map[game_id] = settle_entry(game, entry, now)
+    ledger["games"] = games_map
+    ledger["updated_at"] = now
+    save_ledger(ledger)
+    return ledger
+
+
 def update_ledger(
     games: list[dict[str, Any]],
     pregame_games: dict[str, Any],
@@ -94,18 +141,9 @@ def update_ledger(
             entry["locked"] = incoming
             entry["locked_at"] = now
         if game.get("completed"):
-            locked = entry.get("locked") or {}
-            total = final_total(game)
-            line = ((locked.get("odds") or {}).get("total_close"))
-            result = settle_direction(locked.get("main_direction"), total, line)
-            entry["settled_at"] = now
-            entry["final_total"] = total
-            entry["line"] = line
-            entry["result"] = result
-            entry["attribution"] = classify_error(game, locked, result)
-            entry["live"] = live_games.get(game_id)
-            if not locked:
-                entry["attribution"] = "赛前结论未在开赛前锁定"
+            entry = settle_entry(game, entry, now)
+            if live_games.get(game_id) is not None:
+                entry["live"] = live_games.get(game_id)
         ledger.setdefault("games", {})[game_id] = entry
     ledger["updated_at"] = now
     save_ledger(ledger)

@@ -14,7 +14,7 @@ from nba.live import build_live
 from nba.odds_history import load_history, movement, record_snapshots
 from nba.official_injuries import fetch_official_injuries, injuries_for_matchup
 from nba.pregame import build_pregame
-from nba.review import load_ledger, update_ledger
+from nba.review import load_ledger, settle_out_of_window, update_ledger
 from nba.teams import present_game, present_pregame
 
 ROOT = Path(__file__).resolve().parent
@@ -191,6 +191,7 @@ def refresh() -> None:
             live = {}
         try:
             ledger = update_ledger(slate["games"], pregame.get("games") or {}, live)
+            ledger = settle_out_of_window(ledger)
         except Exception as exc:
             ledger = load_ledger()
             if not (ledger.get("games") or {}):

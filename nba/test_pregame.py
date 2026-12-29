@@ -169,7 +169,8 @@ class PregameTests(unittest.TestCase):
             {"skeleton": []},
             {"total_close": 220.5, "spread_home_close": 0},
         )
-        self.assertAlmostEqual(stacked["away_pts"] + 3.0 + 1.25, 110.0)
+        self.assertAlmostEqual(stacked["away_pts"], 104.75)
+        self.assertAlmostEqual(stacked["model_total"], 216.0)
 
     def test_interior_core_out_requires_center(self):
         group = {"skeleton": [{"position": "G", "is_out": True}], "rotation": [{"position": "C", "is_out": True}]}

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from nba.positions import is_guard
+from nba.pregame import estimate_possessions, parse_line, parse_made_attempted
 
 
 def pct(value: Any) -> float | None:
@@ -68,6 +69,25 @@ def remaining_minutes(game: dict[str, Any], point: str) -> float:
     return clock
 
 
+def side_possessions(box_side: dict[str, Any]) -> float | None:
+    fg = parse_made_attempted(box_side.get("fieldGoalsMade-fieldGoalsAttempted"))
+    ft = parse_made_attempted(box_side.get("freeThrowsMade-freeThrowsAttempted"))
+    if not fg or not ft:
+        return None
+    orb = parse_line(box_side.get("offensiveRebounds")) or 0.0
+    tov = parse_line(box_side.get("totalTurnovers")) or parse_line(box_side.get("turnovers")) or 0.0
+    return estimate_possessions(fg[1], orb, tov, ft[1])
+
+
+def game_pace(game: dict[str, Any]) -> dict[str, Any]:
+    box = game.get("box") or {}
+    away = side_possessions(box.get("away") or {})
+    home = side_possessions(box.get("home") or {})
+    if away is None or home is None:
+        return {"away_poss": None, "home_poss": None, "game_poss": None}
+    return {"away_poss": away, "home_poss": home, "game_poss": (away + home) / 2}
+
+
 def checkpoint(game: dict[str, Any]) -> str:
     detail = str(game.get("detail") or "")
     period = int(game.get("period") or 0)
@@ -98,6 +118,7 @@ def evaluate_live(game: dict[str, Any], locked: dict[str, Any] | None = None) ->
     home_tp = pct(home_box.get("threePointFieldGoalPct"))
     away_tov = number(away_box.get("turnovers"))
     home_tov = number(home_box.get("turnovers"))
+    pace = game_pace(game)
     away_score = number((game.get("away") or {}).get("score"))
     home_score = number((game.get("home") or {}).get("score"))
     total = None if away_score is None or home_score is None else away_score + home_score
@@ -150,6 +171,10 @@ def evaluate_live(game: dict[str, Any], locked: dict[str, Any] | None = None) ->
     if not finished and direction == "小球" and total is not None and line is not None and total > float(line) + 8 and point in {"第三节", "第四节"}:
         invalidated = True
         risks.append("赛前小球方向已被当前总分明显甩开")
+    if pace.get("game_poss") is not None and not finished:
+        signals.append(
+            f"估算回合：客队 {pace['away_poss']:.0f}，主队 {pace['home_poss']:.0f}，本场均值 {pace['game_poss']:.1f}"
+        )
     if not signals:
         signals.append("比赛已结束，赛中信号停止" if finished else f"{point}暂无强制修正信号")
     return {
@@ -162,6 +187,9 @@ def evaluate_live(game: dict[str, Any], locked: dict[str, Any] | None = None) ->
         "home_fg": home_fg,
         "away_tov": away_tov,
         "home_tov": home_tov,
+        "away_poss": pace.get("away_poss"),
+        "home_poss": pace.get("home_poss"),
+        "game_poss": pace.get("game_poss"),
         "signals": signals,
         "risks": risks,
         "action": action,

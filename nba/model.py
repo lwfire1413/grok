@@ -12,6 +12,8 @@ SPREAD_EDGE = 2.5
 CENTER_OUT = 3.0
 GUARD_OUT = 2.0
 OTHER_OUT = 1.5
+SECONDARY_OUT = 1.0
+MAX_TEAM_INJURY_PENALTY = 6.0
 BACK_TO_BACK = 1.5
 
 
@@ -52,18 +54,32 @@ def injury_penalty(
     position = normalize_pos(primary.get("position") or "")
     name = primary.get("player") or "未知球员"
     if is_center(position):
-        penalty = CENTER_OUT
+        primary_pts = CENTER_OUT
         role = "内线"
     elif is_guard(position):
-        penalty = GUARD_OUT
+        primary_pts = GUARD_OUT
         role = "后卫"
     else:
-        penalty = OTHER_OUT
+        primary_pts = OTHER_OUT
         role = "骨架"
-    notes = [f"{name} {role}缺阵，预期得分下调 {penalty:.1f}"]
-    extras = [item.get("player") or "未知球员" for item in missing if item is not primary]
-    if extras:
-        notes.append("其余骨架缺阵已部分反映在近况效率里，不再重复扣分：" + "、".join(extras))
+    notes = [f"{name} {role}主缺阵，预期得分下调 {primary_pts:.1f}"]
+    penalty = primary_pts
+    extras = [item for item in missing if item is not primary]
+    for item in extras:
+        if penalty >= MAX_TEAM_INJURY_PENALTY:
+            notes.append("伤病扣分已达单场封顶，其余缺阵不再叠加")
+            break
+        extra_name = item.get("player") or "未知球员"
+        extra_pos = normalize_pos(item.get("position") or "")
+        if is_center(extra_pos):
+            extra_role = "内线"
+        elif is_guard(extra_pos):
+            extra_role = "后卫"
+        else:
+            extra_role = "骨架"
+        add = min(SECONDARY_OUT, MAX_TEAM_INJURY_PENALTY - penalty)
+        penalty += add
+        notes.append(f"{extra_name} {extra_role}缺阵，叠加扣分 {add:.1f}")
     return penalty, notes
 
 
