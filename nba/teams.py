@@ -149,6 +149,18 @@ def present_injury(item: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
+def spread_text(home_name: str, away_name: str, spread_home: Any) -> str:
+    try:
+        line = float(spread_home)
+    except (TypeError, ValueError):
+        return "让分盘缺失"
+    if line == 0:
+        return "平手盘"
+    if line < 0:
+        return f"{home_name}让 {abs(line):.1f} 分"
+    return f"{home_name}受让 {abs(line):.1f} 分"
+
+
 def present_pregame(pregame: dict[str, Any] | None) -> dict[str, Any] | None:
     if not pregame:
         return pregame
@@ -165,6 +177,10 @@ def present_pregame(pregame: dict[str, Any] | None) -> dict[str, Any] | None:
             team["name"] = team["name_zh"] or team.get("name")
             teams[side] = team
     out["teams"] = teams
+    odds = out.get("odds") or {}
+    home_name = ((teams.get("home") or {}).get("name")) or "主队"
+    away_name = ((teams.get("away") or {}).get("name")) or "客队"
+    out["spread_text"] = spread_text(home_name, away_name, odds.get("spread_home_close"))
     return out
 
 

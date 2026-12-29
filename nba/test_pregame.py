@@ -155,7 +155,8 @@ class PregameTests(unittest.TestCase):
         supported = decide_total(model, ["一方防守效率倒数前5"], [])
         self.assertEqual(supported["main_direction"], "大球")
         unsupported = decide_total(model, [], [])
-        self.assertEqual(unsupported["main_direction"], "观望")
+        self.assertEqual(unsupported["main_direction"], "大球")
+        self.assertEqual(unsupported["action"], "观察")
         stacked = project_matchup(
             {"avg_possessions": 100, "ortg": 110, "drtg": 110},
             {"avg_possessions": 100, "ortg": 110, "drtg": 110},

@@ -14,6 +14,7 @@ from typing import Any
 from nba.collect import BASE, SLATE_TZ, fetch_json
 from nba.model import decide_total, project_matchup
 from nba.positions import is_center, is_guard, likely_starter, normalize_pos
+from nba.scenarios import build_scenarios
 
 RECENT_LIMIT = 10
 PACE_FAST_RANK = 10
@@ -566,15 +567,33 @@ def evaluate_game(
     main_direction = decision["main_direction"]
     action = decision["action"]
     confidence = decision["confidence"]
-    if any("R19" in item for item in warnings) and action == "轻仓":
-        action = "条件单"
+    scenarios = build_scenarios(
+        away,
+        home,
+        away_rest,
+        home_rest,
+        away_class,
+        home_class,
+        odds,
+        over_switches,
+        under_switches,
+        leaders.get(game["away"]["name"], {}),
+        leaders.get(game["home"]["name"], {}),
+        roster_experience(str((game.get("away") or {}).get("id") or "")),
+        roster_experience(str((game.get("home") or {}).get("id") or "")),
+    )
     if any("R18" in item for item in warnings) and confidence == "中":
         confidence = "低"
-    if action == "条件单":
-        if main_direction == "大球":
-            condition = "赛前30-60分钟确认护框中锋出战，且总分盘口未逆势下调≥2分"
-        else:
-            condition = "赛前30-60分钟确认护框中锋出战，且总分盘口未逆势上调≥2分"
+    if scenarios.get("frozen"):
+        main_direction = "等待官宣"
+        action = "条件判断"
+        confidence = "低"
+        names = "、".join(scenarios.get("players") or [])
+        condition = f"骨架出战成疑未官宣：{names}。官宣前不锁死方向。"
+        warnings.append("核心出战成疑，先给双边条件，不提前定方向")
+    elif any("R19" in item for item in warnings) and action == "轻仓":
+        action = "条件判断"
+        condition = "赛前确认护框中锋出战状态后再决定是否维持当前方向"
     else:
         condition = ""
     reasons = []
@@ -617,6 +636,8 @@ def evaluate_game(
         "odds": odds,
         "model": model,
         "side_view": model.get("side_view"),
+        "model_lean": model.get("total_view"),
+        "scenarios": scenarios,
         "teams": {
             "away": summarize_team(away, away_rest, away_class, away_over),
             "home": summarize_team(home, home_rest, home_class, home_over),

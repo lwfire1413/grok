@@ -77,6 +77,21 @@ def evaluate_live(game: dict[str, Any], locked: dict[str, Any] | None = None) ->
     action = "复盘" if finished else "继续观察"
     half = half_total(game)
     line = ((locked or {}).get("odds") or {}).get("total_close")
+    remaining = None
+    per_period = None
+    if not finished and total is not None and line is not None:
+        remaining = float(line) - float(total)
+        period = int(game.get("period") or 0)
+        left = 4 - period if period < 4 else 1
+        if point == "半场":
+            left = 2
+        if left > 0:
+            per_period = remaining / left
+            baseline = float(line) / 4
+            if per_period >= baseline + 6:
+                signals.append(f"剩余每节约需 {per_period:.1f} 分，高于赛前节均 {baseline:.1f}，盘口尚未明显回归")
+            elif per_period <= baseline - 6:
+                signals.append(f"剩余每节约需 {per_period:.1f} 分，低于赛前节均 {baseline:.1f}，继续大分的空间变窄")
     if not finished and point in {"半场", "第三节", "第四节", "加时1", "加时2"} and half is not None:
         hot_half = line is not None and half > (float(line) / 2)
         cold_shooting = (
@@ -122,6 +137,8 @@ def evaluate_live(game: dict[str, Any], locked: dict[str, Any] | None = None) ->
         "action": action,
         "locked_direction": direction,
         "invalidated": invalidated,
+        "remaining_needed": remaining,
+        "remaining_per_period": per_period,
     }
 
 

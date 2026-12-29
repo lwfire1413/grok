@@ -175,6 +175,18 @@ function gameHint(game) {
   return "";
 }
 
+function scenarioHtml(pregame) {
+  const scenarios = pregame.scenarios || {};
+  if (!scenarios.frozen) return "";
+  const play = scenarios.if_play || {};
+  const out = scenarios.if_out || {};
+  return `<div class="muted">
+    <p>出战成疑：${escapeHtml((scenarios.players || []).join("、") || "未列名")}</p>
+    <p>若确认出战：${escapeHtml(play.main_direction || "观望")} · 模型 ${formatLine(play.model_total)} · 差值 ${formatLine(play.total_edge)}</p>
+    <p>若确认缺阵：${escapeHtml(out.main_direction || "观望")} · 模型 ${formatLine(out.model_total)} · 差值 ${formatLine(out.total_edge)}</p>
+  </div>`;
+}
+
 function renderPregame(pregame, game) {
   if (!pregame) {
     const reason = game.pregame_error ? `赛前判断未生成：${game.pregame_error}` : "赛前判断未生成。";
@@ -193,9 +205,10 @@ function renderPregame(pregame, game) {
     <h2>赛前判断</h2>
     <div class="verdict">
       <strong>${escapeHtml(pregame.main_direction || "观望")}</strong>
-      <span>置信度 ${escapeHtml(pregame.confidence || "低")} · 建议 ${escapeHtml(pregame.action || "观望")} · 让分倾向 ${escapeHtml(pregame.side_view || model.side_view || "观望")}</span>
+      <span>模型偏向 ${escapeHtml(pregame.model_lean || model.total_view || "观望")} · 置信度 ${escapeHtml(pregame.confidence || "低")} · 建议 ${escapeHtml(pregame.action || "观望")} · 让分倾向 ${escapeHtml(pregame.side_view || model.side_view || "观望")}</span>
     </div>
     ${condition}
+    ${scenarioHtml(pregame)}
     <table>
       <thead><tr><th>我们的判断</th><th>模型</th><th>盘口对照</th><th>差值</th></tr></thead>
       <tbody>
@@ -213,7 +226,7 @@ function renderPregame(pregame, game) {
         <tr><td>休息</td><td>${formatRest(away)}</td><td>${formatRest(home)}</td></tr>
       </tbody>
     </table>
-    <p class="muted">公开盘口：总分 ${formatLine(odds.total_open)} → ${formatLine(odds.total_close)}，主队让分 ${formatLine(odds.spread_home_open)} → ${formatLine(odds.spread_home_close)}（${escapeHtml(odds.provider || "缺失")}）</p>
+    <p class="muted">公开盘口：总分 ${formatLine(odds.total_open)} → ${formatLine(odds.total_close)}，${escapeHtml(pregame.spread_text || "让分盘缺失")}（${escapeHtml(odds.provider || "缺失")}）</p>
     <p class="muted">盘口快照 ${escapeHtml(String((game.odds_move || {}).snapshots || 0))} 次，跟踪变化 ${formatLine((game.odds_move || {}).total_delta)}</p>
     <p class="muted">官方伤病：${escapeHtml(((game.official_injuries || {}).ok ? "已复核 " + ((game.official_injuries || {}).report_time || "") : ((game.official_injuries || {}).error || "未取到")))}</p>
     <h3>大球开关</h3>
@@ -239,7 +252,7 @@ function renderLive(live) {
       <strong>${escapeHtml(live.checkpoint || "赛中")}</strong>
       <span>${escapeHtml(live.action || "继续观察")}${live.invalidated ? " · 赛前逻辑已失效" : ""}</span>
     </div>
-    <p class="muted">当前总分 ${formatLine(live.total)} · 半场总分 ${formatLine(live.half_total)} · 锁定方向 ${escapeHtml(live.locked_direction || "未锁定")}</p>
+    <p class="muted">当前总分 ${formatLine(live.total)} · 半场总分 ${formatLine(live.half_total)} · 锁定方向 ${escapeHtml(live.locked_direction || "未锁定")} · 剩余需得分 ${formatLine(live.remaining_needed)}</p>
     <h3>赛中信号</h3>
     <ul>${signals}</ul>
     <h3>赛中风险</h3>

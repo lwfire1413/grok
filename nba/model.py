@@ -191,8 +191,6 @@ def decide_total(model: dict[str, Any], over_switches: list[str], under_switches
         return {"main_direction": "观望", "confidence": "低", "action": "观望", "why": "模型与盘口差值不足 3 分，不升级方向"}
     support = over_switches if view == "大球" else under_switches
     confidence = "中" if support else "低"
-    action = "轻仓" if support else "观望"
-    why = f"模型相对盘口偏向{view}" + ("，结构开关同向" if support else "，但结构开关未同向，只保留观察")
-    if action == "观望":
-        return {"main_direction": "观望", "confidence": confidence, "action": action, "why": why}
+    action = "轻仓" if support else "观察"
+    why = f"模型相对盘口偏向{view}" + ("，结构开关同向" if support else "，结构未同向，方向保留但降置信度")
     return {"main_direction": view, "confidence": confidence, "action": action, "why": why}
