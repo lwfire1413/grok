@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>篮球分析终端</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <p class="eyebrow">自有判断 · 盘口只作对照</p>
+        <h1>篮球分析终端</h1>
+      </div>
+      <div class="meta">
+        <p id="statusLine">正在读取…</p>
+        <button type="button" id="refreshBtn">立即刷新</button>
+      </div>
+    </header>
+    <p class="note">先给出我们自己的预期总分、预期分差和方向，再拿公开盘口做对照。赛程和比分只是输入。CBA 尚未接入。缺失项会单独列出，不编造。</p>
+    <div class="searchbar">
+      <label for="gameSearch">搜索球队</label>
+      <input id="gameSearch" type="search" placeholder="中文、英文或缩写，例如 猛龙 / Raptors / TOR" />
+    </div>
+    <main class="layout">
+      <section class="list" id="gameList" aria-label="比赛列表"></section>
+      <section class="detail" id="gameDetail" aria-live="polite">
+        <p class="empty">选择一场比赛查看统计和伤病。</p>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>
