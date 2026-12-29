@@ -181,6 +181,15 @@ def present_pregame(pregame: dict[str, Any] | None) -> dict[str, Any] | None:
     home_name = ((teams.get("home") or {}).get("name")) or "主队"
     away_name = ((teams.get("away") or {}).get("name")) or "客队"
     out["spread_text"] = spread_text(home_name, away_name, odds.get("spread_home_close"))
+    players = out.get("players")
+    if isinstance(players, dict):
+        view = dict(players)
+        for side, fallback in (("away", away_name), ("home", home_name)):
+            board = dict(view.get(side) or {})
+            if board:
+                board["team_zh"] = chinese_name(board.get("team")) or fallback
+                view[side] = board
+        out["players"] = view
     return out
 
 

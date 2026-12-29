@@ -187,6 +187,35 @@ function scenarioHtml(pregame) {
   </div>`;
 }
 
+function playerTable(board, title) {
+  const rows = ((board && board.rotation) || []).map((item) => `
+    <tr>
+      <td>${escapeHtml(item.name || "")}</td>
+      <td>${escapeHtml(item.status || "Available")}</td>
+      <td>${formatNumber(item.overall)}</td>
+      <td>${formatNumber(item.form)}</td>
+      <td>${formatNumber(item.available_score)}</td>
+      <td>${formatNumber(item.avg_points)} / ${formatNumber(item.recent_points)}</td>
+    </tr>`).join("") || `<tr><td colspan="6">球员评分缺失</td></tr>`;
+  return `
+    <h3>${escapeHtml(title)} · 可用分 ${formatNumber(board && board.available_strength)} · 缺阵损失 ${formatNumber(board && board.missing_strength)}</h3>
+    <table>
+      <thead><tr><th>球员</th><th>状态</th><th>综合分</th><th>近况分</th><th>可用分</th><th>场均 / 近5场得分</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
+function playerHtml(pregame) {
+  const view = pregame && pregame.players;
+  if (!view) return "<h2>球员体系</h2><p class=\"empty\">球员评分未生成。</p>";
+  return `
+    <h2>球员体系</h2>
+    <p class="muted">${escapeHtml(view.lean || "均势")} · 客队减主队可用分差 ${formatLine(view.strength_gap_away)}</p>
+    ${playerTable(view.away, (view.away && (view.away.team_zh || view.away.team)) || "客队")}
+    ${playerTable(view.home, (view.home && (view.home.team_zh || view.home.team)) || "主队")}
+  `;
+}
+
 function renderPregame(pregame, game) {
   if (!pregame) {
     const reason = game.pregame_error ? `赛前判断未生成：${game.pregame_error}` : "赛前判断未生成。";
@@ -209,6 +238,7 @@ function renderPregame(pregame, game) {
     </div>
     ${condition}
     ${scenarioHtml(pregame)}
+    ${playerHtml(pregame)}
     <table>
       <thead><tr><th>我们的判断</th><th>模型</th><th>盘口对照</th><th>差值</th></tr></thead>
       <tbody>

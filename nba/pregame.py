@@ -13,6 +13,7 @@ from typing import Any
 
 from nba.collect import BASE, SLATE_TZ, fetch_json
 from nba.model import decide_total, project_matchup
+from nba.players import build_team_board, matchup_player_view
 from nba.positions import is_center, is_guard, likely_starter, normalize_pos
 from nba.scenarios import build_scenarios
 
@@ -646,7 +647,27 @@ def evaluate_game(
         risks.append("公开总分盘口缺失，主方向不升级")
     if not reasons:
         risks.append("基础数据不足，主方向不升级")
-    return {
+    player_view = None
+    try:
+        away_board = build_team_board(
+            str((game.get("away") or {}).get("id") or ""),
+            str((game.get("away") or {}).get("name") or ""),
+            injuries.get(game["away"]["name"], []),
+        )
+        home_board = build_team_board(
+            str((game.get("home") or {}).get("id") or ""),
+            str((game.get("home") or {}).get("name") or ""),
+            injuries.get(game["home"]["name"], []),
+        )
+        player_view = matchup_player_view(away_board, home_board)
+        if player_view.get("lean") and player_view.get("lean") != "均势":
+            reasons.append(
+                f"球员体系：{player_view['lean']}，可用分差 {player_view.get('strength_gap_away')}"
+            )
+        reasons.extend(player_view.get("notes") or [])
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        risks.append(f"球员评分未生成：{exc}")
+    payload = {
         "state": "ready",
         "main_direction": main_direction,
         "confidence": confidence,
@@ -667,7 +688,9 @@ def evaluate_game(
             "home": summarize_team(home, home_rest, home_class, home_over),
         },
         "missing": pregame_missing(away, home, odds),
+        "players": player_view,
     }
+    return payload
 
 
 def summarize_team(team: dict[str, Any], rest: dict[str, Any], injuries: dict[str, Any], recent_over: float | None) -> dict[str, Any]:
