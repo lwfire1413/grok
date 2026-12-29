@@ -1,6 +1,15 @@
 import unittest
+from unittest.mock import patch
 
-from nba.players import form_score, matchup_player_view, parse_athlete_row, score_player, status_factor
+from nba.players import (
+    build_team_board,
+    form_score,
+    is_questionable_status,
+    matchup_player_view,
+    parse_athlete_row,
+    score_player,
+    status_factor,
+)
 
 
 class PlayerScoreTests(unittest.TestCase):
@@ -30,6 +39,10 @@ class PlayerScoreTests(unittest.TestCase):
     def test_out_player_has_zero_status_factor(self) -> None:
         self.assertEqual(status_factor("Out"), 0.0)
         self.assertEqual(status_factor("Questionable"), 0.55)
+        self.assertEqual(status_factor("Injured Reserve"), 0.0)
+        self.assertEqual(status_factor("Active", "Suspension"), 0.0)
+        self.assertFalse(is_questionable_status("Probable"))
+        self.assertTrue(is_questionable_status("Questionable"))
 
     def test_hot_form_raises_form_score(self) -> None:
         self.assertGreater(form_score(18.0, 24.0), form_score(18.0, 14.0))
@@ -50,6 +63,13 @@ class PlayerScoreTests(unittest.TestCase):
         )
         self.assertEqual(view["lean"], "客队可用阵容更强")
         self.assertTrue(any("主队确认缺阵" in note for note in view["notes"]))
+
+    def test_unrated_team_is_missing_not_even(self) -> None:
+        with patch("nba.players.team_roster", return_value=[]):
+            board = build_team_board("99", "Test", [], players={}, forms={})
+        self.assertIsNone(board["available_strength"])
+        view = matchup_player_view(board, board)
+        self.assertEqual(view["lean"], "球员评分缺失")
 
 
 if __name__ == "__main__":

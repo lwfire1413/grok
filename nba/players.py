@@ -33,7 +33,7 @@ STATUS_FACTOR = {
     "active": 1.0,
 }
 
-_CACHE: dict[str, Any] = {"at": None, "players": {}, "forms": {}}
+_CACHE: dict[str, Any] = {"at": None, "players": {}, "forms": {}, "forms_at": None}
 
 
 def _num(value: Any) -> float | None:
@@ -49,9 +49,28 @@ def clamp(value: float, low: float = 0.0, high: float = 100.0) -> float:
     return max(low, min(high, value))
 
 
-def status_factor(status: str | None) -> float:
+def status_factor(status: str | None, fantasy: str | None = None) -> float:
+    text = f"{status or ''} {fantasy or ''}".strip().lower()
+    if not text:
+        return 1.0
+    if any(token in text for token in ("injured reserve", "suspension", "suspended")):
+        return 0.0
+    tokens = set(text.replace("/", " ").replace("-", " ").split())
+    if "out" in tokens or text in {"o", "ofs"}:
+        return 0.0
+    if "doubtful" in text:
+        return 0.25
+    if any(token in text for token in ("questionable", "gtd", "day-to-day", "day to day")):
+        return 0.55
+    if "probable" in text:
+        return 0.9
     key = str(status or "available").strip().lower()
     return STATUS_FACTOR.get(key, 1.0)
+
+
+def is_questionable_status(status: str | None, fantasy: str | None = None) -> bool:
+    text = f"{status or ''} {fantasy or ''}".lower()
+    return any(token in text for token in ("questionable", "doubtful", "gtd", "day-to-day", "day to day"))
 
 
 def score_player(stats: dict[str, Any]) -> dict[str, float | None]:
@@ -156,6 +175,7 @@ def load_disk_cache() -> None:
     _CACHE["at"] = payload.get("at")
     _CACHE["players"] = payload.get("players") or {}
     _CACHE["forms"] = payload.get("forms") or {}
+    _CACHE["forms_at"] = payload.get("forms_at")
 
 
 def save_disk_cache() -> None:
@@ -165,9 +185,8 @@ def save_disk_cache() -> None:
     tmp.replace(CACHE_PATH)
 
 
-def cache_fresh() -> bool:
-    stamp = _CACHE.get("at")
-    if not stamp or not _CACHE.get("players"):
+def stamp_fresh(stamp: Any) -> bool:
+    if not stamp:
         return False
     try:
         cached_at = datetime.fromisoformat(str(stamp))
@@ -176,6 +195,10 @@ def cache_fresh() -> bool:
     if cached_at.tzinfo is None:
         cached_at = cached_at.replace(tzinfo=timezone.utc)
     return (datetime.now(timezone.utc) - cached_at).total_seconds() < CACHE_SECONDS
+
+
+def cache_fresh() -> bool:
+    return bool(_CACHE.get("players")) and stamp_fresh(_CACHE.get("at"))
 
 
 def fetch_league_players() -> dict[str, dict[str, Any]]:
@@ -244,7 +267,12 @@ def team_roster(team_id: str) -> list[dict[str, Any]]:
 def recent_form_map(athlete_ids: list[str]) -> dict[str, float | None]:
     load_disk_cache()
     forms = dict(_CACHE.get("forms") or {})
-    missing = [athlete_id for athlete_id in athlete_ids if athlete_id not in forms]
+    fresh = stamp_fresh(_CACHE.get("forms_at"))
+    missing = [
+        athlete_id
+        for athlete_id in athlete_ids
+        if (not fresh) or athlete_id not in forms or forms.get(athlete_id) is None
+    ]
     if missing:
         with ThreadPoolExecutor(max_workers=6) as pool:
             futures = {pool.submit(fetch_form, athlete_id): athlete_id for athlete_id in missing}
@@ -253,18 +281,22 @@ def recent_form_map(athlete_ids: list[str]) -> dict[str, float | None]:
                 try:
                     forms[athlete_id] = future.result()
                 except (OSError, ValueError, TypeError):
-                    forms[athlete_id] = None
+                    forms.pop(athlete_id, None)
         _CACHE["forms"] = forms
+        _CACHE["forms_at"] = datetime.now(timezone.utc).isoformat()
         save_disk_cache()
     return {athlete_id: forms.get(athlete_id) for athlete_id in athlete_ids}
 
 
-def injury_status_map(injuries: list[dict[str, Any]]) -> dict[str, str]:
+def injury_status_map(injuries: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
     out = {}
     for item in injuries:
         name = str(item.get("player") or "").strip().lower()
         if name:
-            out[name] = str(item.get("status") or "")
+            out[name] = {
+                "status": str(item.get("status") or ""),
+                "fantasy_status": str(item.get("fantasy_status") or ""),
+            }
     return out
 
 
@@ -305,13 +337,16 @@ def build_team_board(
     cards = []
     for row in roster:
         scores = score_player(row)
-        status = status_by_name.get(str(row.get("name") or "").lower()) or "Available"
-        factor = status_factor(status)
+        injury = status_by_name.get(str(row.get("name") or "").lower()) or {}
+        status = injury.get("status") or injury.get("fantasy_status") or "Available"
+        fantasy = injury.get("fantasy_status") or ""
+        factor = status_factor(status, fantasy)
         recent = forms.get(str(row["id"]))
         card = {
             **row,
             **scores,
             "status": status,
+            "fantasy_status": fantasy,
             "status_factor": factor,
             "recent_points": recent,
             "form": form_score(row.get("avg_points"), recent),
@@ -321,12 +356,12 @@ def build_team_board(
     cards.sort(key=lambda item: (item.get("overall") is not None, item.get("overall") or 0), reverse=True)
     rated = [item for item in cards if item.get("overall") is not None]
     rotation = [item for item in rated if (item.get("avg_minutes") or 0) >= 12][:10]
-    available = sum(float(item.get("available_score") or 0) for item in rotation)
-    missing = sum(float(item.get("overall") or 0) for item in rotation if item.get("status_factor") == 0)
+    available = None if not rated else round(sum(float(item.get("available_score") or 0) for item in rotation), 1)
+    missing = None if not rated else round(sum(float(item.get("overall") or 0) for item in rotation if item.get("status_factor") == 0), 1)
     questionable = [
         item["name"]
         for item in rotation
-        if 0 < float(item.get("status_factor") or 0) < 1
+        if is_questionable_status(item.get("status"), item.get("fantasy_status"))
     ]
     unrated = [item["name"] for item in cards if item.get("overall") is None]
     unrated_out = [
@@ -339,8 +374,8 @@ def build_team_board(
         "team": team_name,
         "players": cards,
         "rotation": rotation,
-        "available_strength": round(available, 1),
-        "missing_strength": round(missing, 1),
+        "available_strength": available,
+        "missing_strength": missing,
         "questionable": questionable,
         "unrated": unrated,
         "unrated_out": unrated_out,
@@ -352,8 +387,9 @@ def matchup_player_view(away: dict[str, Any], home: dict[str, Any]) -> dict[str,
     away_strength = away.get("available_strength")
     home_strength = home.get("available_strength")
     gap = None
-    lean = "均势"
+    lean = "球员评分缺失"
     if away_strength is not None and home_strength is not None:
+        lean = "均势"
         gap = round(float(away_strength) - float(home_strength), 1)
         if gap >= 25:
             lean = "客队可用阵容更强"

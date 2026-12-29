@@ -210,7 +210,7 @@ function playerHtml(pregame) {
   if (!view) return "<h2>球员体系</h2><p class=\"empty\">球员评分未生成。</p>";
   return `
     <h2>球员体系</h2>
-    <p class="muted">${escapeHtml(view.lean || "均势")} · 客队减主队可用分差 ${formatLine(view.strength_gap_away)}</p>
+    <p class="muted">${escapeHtml(view.lean || "球员评分缺失")} · 客队减主队可用分差 ${formatLine(view.strength_gap_away)}</p>
     ${playerTable(view.away, (view.away && (view.away.team_zh || view.away.team)) || "客队")}
     ${playerTable(view.home, (view.home && (view.home.team_zh || view.home.team)) || "主队")}
   `;

@@ -191,7 +191,10 @@ def refresh() -> None:
             live = {}
         try:
             ledger = update_ledger(slate["games"], pregame.get("games") or {}, live)
-            ledger = settle_out_of_window(ledger)
+            ledger = settle_out_of_window(
+                ledger,
+                {str(game.get("id")) for game in slate.get("games") or []},
+            )
         except Exception as exc:
             ledger = load_ledger()
             if not (ledger.get("games") or {}):

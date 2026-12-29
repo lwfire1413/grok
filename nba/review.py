@@ -93,15 +93,21 @@ def settle_entry(game: dict[str, Any], entry: dict[str, Any], now: str) -> dict[
     return entry
 
 
-def settle_out_of_window(ledger: dict[str, Any] | None = None) -> dict[str, Any]:
+def settle_out_of_window(
+    ledger: dict[str, Any] | None = None,
+    slate_ids: set[str] | None = None,
+) -> dict[str, Any]:
     """Settle locked ledger rows whose games are no longer on the 3-day slate."""
     ledger = dict(ledger or load_ledger())
     games_map = dict(ledger.get("games") or {})
     now = datetime.now(timezone.utc).isoformat()
+    current = {str(item) for item in (slate_ids or set())}
     for game_id, entry in list(games_map.items()):
         if not isinstance(entry, dict):
             continue
         if entry.get("settled_at") and entry.get("result"):
+            continue
+        if str(game_id) in current:
             continue
         locked = entry.get("locked")
         if not locked:
