@@ -47,21 +47,25 @@ def clock_minutes(clock: Any) -> float:
         except ValueError:
             return 0.0
     try:
-        return float(text)
+        value = float(text)
     except ValueError:
         return 0.0
+    # ESPN switches to decimal seconds in the final minute, e.g. 32.4 or 0.0.
+    if value <= 60:
+        return value / 60
+    return value
 
 
-def remaining_periods(game: dict[str, Any], point: str) -> float:
+def remaining_minutes(game: dict[str, Any], point: str) -> float:
     if point == "半场":
-        return 2.0
+        return 24.0
     period = int(game.get("period") or 0)
     clock = clock_minutes(game.get("clock"))
-    period_len = 5.0 if period > 4 else 12.0
     if period <= 0:
-        return 4.0
-    left_full = max(0, 4 - period) if period <= 4 else 0
-    return left_full + (clock / period_len)
+        return 48.0
+    if period <= 4:
+        return max(0.0, (4 - period) * 12.0 + clock)
+    return clock
 
 
 def checkpoint(game: dict[str, Any]) -> str:
@@ -109,14 +113,15 @@ def evaluate_live(game: dict[str, Any], locked: dict[str, Any] | None = None) ->
     per_period = None
     if not finished and total is not None and line is not None:
         remaining = float(line) - float(total)
-        left = remaining_periods(game, point)
-        if left > 0:
-            per_period = remaining / left
-            baseline = float(line) / 4
-            if per_period >= baseline + 6:
-                signals.append(f"按剩余时间折算，每节约需 {per_period:.1f} 分，高于赛前节均 {baseline:.1f}")
-            elif per_period <= baseline - 6:
-                signals.append(f"按剩余时间折算，每节约需 {per_period:.1f} 分，低于赛前节均 {baseline:.1f}")
+        left_minutes = remaining_minutes(game, point)
+        if left_minutes > 0:
+            per_minute = remaining / left_minutes
+            baseline = float(line) / 48
+            per_period = per_minute * 12
+            if per_minute >= baseline + 0.5:
+                signals.append(f"按剩余时间折算，每分钟需 {per_minute:.2f} 分，高于赛前每分钟 {baseline:.2f} 分")
+            elif per_minute <= baseline - 0.5:
+                signals.append(f"按剩余时间折算，每分钟需 {per_minute:.2f} 分，低于赛前每分钟 {baseline:.2f} 分")
     if not finished and point in {"半场", "第三节", "第四节", "加时1", "加时2"} and half is not None:
         hot_half = line is not None and half > (float(line) / 2)
         cold_shooting = (

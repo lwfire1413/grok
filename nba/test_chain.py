@@ -3,7 +3,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from nba.live import build_live, evaluate_live
+from nba.live import build_live, clock_minutes, evaluate_live, remaining_minutes
 from nba.odds_history import movement, snapshot_from_odds
 from nba.official_injuries import display_name, injuries_for_matchup, latest_report_url, parse_words
 from nba.pregame import overlay_official_injuries
@@ -69,6 +69,12 @@ class ChainTests(unittest.TestCase):
         live = evaluate_live(game, {"main_direction": "大球", "odds": {"total_close": 220.5}})
         self.assertTrue(any("R13" in item for item in live["signals"]))
         self.assertTrue(live["invalidated"])
+
+    def test_final_minute_clock_is_seconds(self):
+        self.assertAlmostEqual(clock_minutes("32.4"), 0.54)
+        self.assertAlmostEqual(clock_minutes("0.0"), 0.0)
+        self.assertAlmostEqual(remaining_minutes({"period": 4, "clock": "32.4"}, "第四节"), 0.54)
+        self.assertAlmostEqual(remaining_minutes({"period": 5, "clock": "2:00"}, "加时1"), 2.0)
 
     def test_finished_game_stops_live_signals(self):
         game = {
