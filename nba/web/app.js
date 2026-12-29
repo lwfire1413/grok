@@ -11,6 +11,20 @@ let latestGames = [];
 let searchQuery = "";
 let detailSeq = 0;
 let overrideDirty = false;
+let overrideDirtyForId = null;
+
+function clearOverrideEditing() {
+  overrideDirty = false;
+  overrideDirtyForId = null;
+}
+
+function shouldPreserveOverrideEditor(id) {
+  if (!overrideDirty || String(id) !== String(overrideDirtyForId) || String(id) !== String(selectedId)) {
+    return false;
+  }
+  const active = document.activeElement;
+  return Boolean(active && active.classList.contains("override"));
+}
 
 function teamLabel(side) {
   return (side && (side.name_zh || side.name)) || "";
@@ -464,11 +478,13 @@ async function loadStatus() {
     }
     if (selectedId && !shown.some((game) => String(game.id) === String(selectedId))) {
       if (games.some((game) => String(game.id) === String(selectedId))) {
+        clearOverrideEditing();
         selectedId = shown[0] ? shown[0].id : null;
         if (!selectedId) {
           detailEl.innerHTML = '<p class="empty">没有匹配的球队。可搜中文、英文或缩写。</p>';
         }
       } else {
+        clearOverrideEditing();
         clearSelection("这场比赛已不在当前窗口。");
       }
     }
@@ -477,8 +493,7 @@ async function loadStatus() {
       if (upcoming) selectedId = upcoming.id;
     }
     renderList(games, data.status);
-    const editingOverride = document.activeElement && document.activeElement.classList.contains("override");
-    if (selectedId && !editingOverride && !overrideDirty) await loadDetail(selectedId);
+    if (selectedId && !shouldPreserveOverrideEditor(selectedId)) await loadDetail(selectedId);
     else if (searchQuery && !shown.length) {
       detailEl.innerHTML = '<p class="empty">没有匹配的球队。可搜中文、英文或缩写。</p>';
     }
@@ -489,7 +504,8 @@ async function loadStatus() {
   }
 }
 
-async function loadDetail(id) {
+async function loadDetail(id, options = {}) {
+  const force = Boolean(options.force);
   const seq = ++detailSeq;
   const res = await fetch("/api/games/" + id);
   if (seq !== detailSeq) return;
@@ -504,13 +520,14 @@ async function loadDetail(id) {
   }
   const game = await res.json();
   if (seq !== detailSeq || String(id) !== String(selectedId)) return;
-  if (overrideDirty || (document.activeElement && document.activeElement.classList.contains("override"))) return;
+  if (!force && shouldPreserveOverrideEditor(id)) return;
   renderDetail(game);
 }
 
 listEl.addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-id]");
   if (!button) return;
+  if (String(button.dataset.id) !== String(selectedId)) clearOverrideEditing();
   selectedId = button.dataset.id;
   selectionLost = false;
   lostId = null;
@@ -532,6 +549,7 @@ searchEl.addEventListener("input", () => {
     return;
   }
   if (!selectedId || !shown.some((game) => String(game.id) === String(selectedId))) {
+    clearOverrideEditing();
     selectedId = shown[0].id;
   }
   renderList(latestGames);
@@ -539,7 +557,19 @@ searchEl.addEventListener("input", () => {
 });
 
 detailEl.addEventListener("input", (event) => {
-  if (event.target.closest("input.override")) overrideDirty = true;
+  if (event.target.closest("input.override")) {
+    overrideDirty = true;
+    overrideDirtyForId = selectedId;
+  }
+});
+
+detailEl.addEventListener("focusout", (event) => {
+  if (!event.target.closest("input.override")) return;
+  setTimeout(() => {
+    if (document.activeElement && document.activeElement.classList.contains("override")) return;
+    clearOverrideEditing();
+    if (selectedId) loadDetail(selectedId);
+  }, 0);
 });
 
 detailEl.addEventListener("change", async (event) => {
@@ -557,14 +587,16 @@ detailEl.addEventListener("change", async (event) => {
     statusLine.textContent = "人工分保存失败";
     return;
   }
-  overrideDirty = false;
+  clearOverrideEditing();
+  input.blur();
   statusLine.textContent = "人工分已保存，正在重算";
   const refreshed = await fetch("/api/refresh", { method: "POST" });
   if (!refreshed.ok) {
     statusLine.textContent = "人工分已保存，但重算失败，请再点立即刷新";
+    if (selectedId) await loadDetail(selectedId, { force: true });
     return;
   }
-  if (selectedId && !overrideDirty) await loadDetail(selectedId);
+  if (selectedId) await loadDetail(selectedId, { force: true });
 });
 
 refreshBtn.addEventListener("click", async () => {
