@@ -9,6 +9,8 @@ let lostId = null;
 let pollTimer = null;
 let latestGames = [];
 let searchQuery = "";
+let detailSeq = 0;
+let overrideDirty = false;
 
 function teamLabel(side) {
   return (side && (side.name_zh || side.name)) || "";
@@ -436,7 +438,7 @@ async function loadStatus() {
     }
     renderList(games, data.status);
     const editingOverride = document.activeElement && document.activeElement.classList.contains("override");
-    if (selectedId && !editingOverride) await loadDetail(selectedId);
+    if (selectedId && !editingOverride && !overrideDirty) await loadDetail(selectedId);
     else if (searchQuery && !shown.length) {
       detailEl.innerHTML = '<p class="empty">没有匹配的球队。可搜中文、英文或缩写。</p>';
     }
@@ -448,7 +450,9 @@ async function loadStatus() {
 }
 
 async function loadDetail(id) {
+  const seq = ++detailSeq;
   const res = await fetch("/api/games/" + id);
+  if (seq !== detailSeq) return;
   if (!res.ok) {
     if (String(id) === String(selectedId)) {
       clearSelection("这场比赛已不在当前窗口。");
@@ -459,7 +463,8 @@ async function loadDetail(id) {
     return;
   }
   const game = await res.json();
-  if (String(id) !== String(selectedId)) return;
+  if (seq !== detailSeq || String(id) !== String(selectedId)) return;
+  if (overrideDirty || (document.activeElement && document.activeElement.classList.contains("override"))) return;
   renderDetail(game);
 }
 
@@ -493,6 +498,10 @@ searchEl.addEventListener("input", () => {
   loadDetail(selectedId);
 });
 
+detailEl.addEventListener("input", (event) => {
+  if (event.target.closest("input.override")) overrideDirty = true;
+});
+
 detailEl.addEventListener("change", async (event) => {
   const input = event.target.closest("input.override");
   if (!input) return;
@@ -508,9 +517,14 @@ detailEl.addEventListener("change", async (event) => {
     statusLine.textContent = "人工分保存失败";
     return;
   }
+  overrideDirty = false;
   statusLine.textContent = "人工分已保存，正在重算";
-  await fetch("/api/refresh", { method: "POST" });
-  if (selectedId) await loadDetail(selectedId);
+  const refreshed = await fetch("/api/refresh", { method: "POST" });
+  if (!refreshed.ok) {
+    statusLine.textContent = "人工分已保存，但重算失败，请再点立即刷新";
+    return;
+  }
+  if (selectedId && !overrideDirty) await loadDetail(selectedId);
 });
 
 refreshBtn.addEventListener("click", async () => {
