@@ -278,10 +278,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not player_id:
                     self.send_json({"error": "player_id required"}, 400)
                     return
+                note = payload.get("manual_tags_note") if "manual_tags_note" in payload else None
                 saved = save_override(
                     player_id,
                     float(payload.get("manual_override") or 0),
-                    str(payload.get("manual_tags_note") or ""),
+                    None if note is None else str(note),
                 )
             except (TypeError, ValueError, json.JSONDecodeError) as exc:
                 self.send_json({"error": str(exc)}, 400)

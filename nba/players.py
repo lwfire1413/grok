@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,6 +23,7 @@ STATS_URL = (
 OVERVIEW_URL = "https://site.web.api.espn.com/apis/common/v3/sports/basketball/nba/athletes/{athlete_id}/overview"
 CACHE_SECONDS = 6 * 3600
 FORM_MINUTES = 18.0
+_RATINGS_LOCK = threading.Lock()
 
 STATUS_FACTOR = {
     "out": 0.0,
@@ -307,19 +309,21 @@ def load_overrides() -> dict[str, dict[str, Any]]:
     return players if isinstance(players, dict) else {}
 
 
-def save_override(player_id: str, manual_override: float, note: str = "") -> dict[str, Any]:
-    players = load_overrides()
-    row = {
-        "manual_override": float(manual_override),
-        "manual_tags_note": str(note or ""),
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    players[str(player_id)] = row
-    DATA.mkdir(parents=True, exist_ok=True)
-    tmp = RATINGS_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"players": players}, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(RATINGS_PATH)
-    return row
+def save_override(player_id: str, manual_override: float, note: str | None = None) -> dict[str, Any]:
+    with _RATINGS_LOCK:
+        players = load_overrides()
+        previous = players.get(str(player_id)) or {}
+        row = {
+            "manual_override": float(manual_override),
+            "manual_tags_note": str(previous.get("manual_tags_note") or "") if note is None else str(note),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        players[str(player_id)] = row
+        DATA.mkdir(parents=True, exist_ok=True)
+        tmp = RATINGS_PATH.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"players": players}, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(RATINGS_PATH)
+        return row
 
 
 def role_tags(row: dict[str, Any]) -> list[str]:
@@ -429,7 +433,10 @@ def build_team_board(
         key=lambda item: (item.get("avg_minutes") or 0, item.get("overall") or 0),
         reverse=True,
     )
-    core_ids = {str(item.get("id")) for item in ranked[:CORE_SIZE] if item.get("overall") is not None}
+    core_ids = {
+        str(item.get("id"))
+        for item in [row for row in ranked if row.get("overall") is not None][:CORE_SIZE]
+    }
     for card in cards:
         if str(card.get("id")) in core_ids:
             overall = apply_override(card.get("overall"), card.get("manual_override") or 0.0)
@@ -498,9 +505,9 @@ def matchup_player_view(away: dict[str, Any], home: dict[str, Any]) -> dict[str,
             lean = "主队可用阵容更强"
     notes = []
     if away.get("missing_strength"):
-        notes.append(f"客队确认缺阵球员综合分合计 {away['missing_strength']}")
+        notes.append(f"客队确认缺阵核心替代落差合计 {away['missing_strength']}")
     if home.get("missing_strength"):
-        notes.append(f"主队确认缺阵球员综合分合计 {home['missing_strength']}")
+        notes.append(f"主队确认缺阵核心替代落差合计 {home['missing_strength']}")
     if away.get("questionable"):
         notes.append("客队出战成疑：" + "、".join(away["questionable"]))
     if home.get("questionable"):

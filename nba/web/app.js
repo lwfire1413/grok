@@ -435,7 +435,8 @@ async function loadStatus() {
       if (upcoming) selectedId = upcoming.id;
     }
     renderList(games, data.status);
-    if (selectedId) await loadDetail(selectedId);
+    const editingOverride = document.activeElement && document.activeElement.classList.contains("override");
+    if (selectedId && !editingOverride) await loadDetail(selectedId);
     else if (searchQuery && !shown.length) {
       detailEl.innerHTML = '<p class="empty">没有匹配的球队。可搜中文、英文或缩写。</p>';
     }
@@ -495,7 +496,7 @@ searchEl.addEventListener("input", () => {
 detailEl.addEventListener("change", async (event) => {
   const input = event.target.closest("input.override");
   if (!input) return;
-  await fetch("/api/ratings", {
+  const res = await fetch("/api/ratings", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -503,7 +504,13 @@ detailEl.addEventListener("change", async (event) => {
       manual_override: Number(input.value || 0),
     }),
   });
-  statusLine.textContent = "人工分已保存，刷新后重算";
+  if (!res.ok) {
+    statusLine.textContent = "人工分保存失败";
+    return;
+  }
+  statusLine.textContent = "人工分已保存，正在重算";
+  await fetch("/api/refresh", { method: "POST" });
+  if (selectedId) await loadDetail(selectedId);
 });
 
 refreshBtn.addEventListener("click", async () => {
