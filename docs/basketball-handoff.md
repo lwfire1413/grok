@@ -2,7 +2,8 @@
 
 更新时间：2026-12-29 20:30 北京时间  
 当前分支：`cursor/nba-live-board-85e3`  
-当前提交：`63dfb1d9cc54ff4d6a2beb1d28fb8f00c130a17b`  
+功能代码提交：`63dfb1d9cc54ff4d6a2beb1d28fb8f00c130a17b`  
+文档提交以仓库最新 docs 提交为准。  
 PR：https://github.com/lwfire1413/grok/pull/3  
 完整进展文档：`docs/basketball-progress.md`  
 方案正文：`docs/basketball-system.md`
