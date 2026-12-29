@@ -92,6 +92,8 @@ def build_scenarios(
     home_leaders: dict[str, str],
     away_experience: dict[str, int],
     home_experience: dict[str, int],
+    away_over: float | None = None,
+    home_over: float | None = None,
 ) -> dict[str, Any]:
     pending = questionable_skeleton(away_class) + questionable_skeleton(home_class)
     if not pending:
@@ -115,13 +117,17 @@ def build_scenarios(
         away_experience,
         home_experience,
     )
+    out_away = mark_out(away_class, names)
+    out_home = mark_out(home_class, names)
+    from nba.pregame import structure_switches
+    out_over, out_under = structure_switches(away, home, out_away, out_home, odds, away_over, home_over)
     if_out = scenario_decision(
         *common,
-        mark_out(away_class, names),
-        mark_out(home_class, names),
+        out_away,
+        out_home,
         odds,
-        over_switches,
-        under_switches,
+        out_over,
+        out_under,
         away_leaders,
         home_leaders,
         away_experience,

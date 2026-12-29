@@ -419,11 +419,51 @@ def classify_skeleton(injuries: list[dict[str, Any]], leaders: dict[str, str], p
             **item,
             "position": position,
             "is_skeleton": is_skeleton,
-            "is_questionable": "day-to-day" in status or "gtd" in fantasy or "questionable" in status or "questionable" in fantasy,
+            "is_questionable": (
+                "day-to-day" in status
+                or "gtd" in fantasy
+                or "questionable" in status
+                or "questionable" in fantasy
+                or "doubtful" in status
+                or "doubtful" in fantasy
+            ),
             "is_out": is_unavailable(status, fantasy),
             "starter": starter,
         })
     return {"skeleton": skeleton, "rotation": rotation}
+
+
+def structure_switches(
+    away: dict[str, Any],
+    home: dict[str, Any],
+    away_class: dict[str, Any],
+    home_class: dict[str, Any],
+    odds: dict[str, Any],
+    away_over: float | None,
+    home_over: float | None,
+) -> tuple[list[str], list[str]]:
+    over_switches: list[str] = []
+    under_switches: list[str] = []
+    if interior_core_out(away_class) and interior_core_out(home_class):
+        over_switches.append("双方内线核心缺阵")
+    if in_bottom(away, "drtg", 5) or in_bottom(home, "drtg", 5):
+        over_switches.append("一方防守效率倒数前5")
+    if in_top(away, "avg_possessions", 10) and in_top(home, "avg_possessions", 10):
+        over_switches.append("双方节奏联盟前10")
+    if (away_over is not None and away_over >= 0.7) or (home_over is not None and home_over >= 0.7):
+        over_switches.append("一方近期大球率达到70%")
+    if odds.get("total_open") is not None and odds.get("total_close") is not None and odds["total_close"] - odds["total_open"] >= 1.5:
+        over_switches.append("总分盘口明显上移")
+    if in_bottom(away, "ortg", 10) and in_bottom(home, "ortg", 10):
+        if any(item.get("is_out") and is_guard(item.get("position")) for item in away_class["skeleton"] + home_class["skeleton"]):
+            under_switches.append("双方进攻后段且核心后卫缺阵")
+    if in_bottom(away, "avg_possessions", 10) and in_bottom(home, "avg_possessions", 10):
+        under_switches.append("双方节奏联盟后10")
+    if (in_top(away, "drtg", 5) and any(item.get("is_out") for item in home_class["skeleton"])) or (in_top(home, "drtg", 5) and any(item.get("is_out") for item in away_class["skeleton"])):
+        under_switches.append("一方防守前5且对手骨架缺阵")
+    if odds.get("under_close_odds") is not None and odds["under_close_odds"] <= 1.50:
+        under_switches.append("小球水位异常低")
+    return over_switches, under_switches
 
 
 def over_rate(games: list[dict[str, Any]], line: float | None) -> float | None:
@@ -524,27 +564,9 @@ def evaluate_game(
     home_games = home.get("games") or []
     away_over = over_rate(away_games, odds["total_close"])
     home_over = over_rate(home_games, odds["total_close"])
-    over_switches = []
-    under_switches = []
-    if interior_core_out(away_class) and interior_core_out(home_class):
-        over_switches.append("双方内线核心缺阵")
-    if in_bottom(away, "drtg", 5) or in_bottom(home, "drtg", 5):
-        over_switches.append("一方防守效率倒数前5")
-    if in_top(away, "avg_possessions", 10) and in_top(home, "avg_possessions", 10):
-        over_switches.append("双方节奏联盟前10")
-    if (away_over is not None and away_over >= 0.7) or (home_over is not None and home_over >= 0.7):
-        over_switches.append("一方近期大球率达到70%")
-    if odds["total_open"] is not None and odds["total_close"] is not None and odds["total_close"] - odds["total_open"] >= 1.5:
-        over_switches.append("总分盘口明显上移")
-    if in_bottom(away, "ortg", 10) and in_bottom(home, "ortg", 10):
-        if any(item.get("is_out") and is_guard(item.get("position")) for item in away_class["skeleton"] + home_class["skeleton"]):
-            under_switches.append("双方进攻后段且核心后卫缺阵")
-    if in_bottom(away, "avg_possessions", 10) and in_bottom(home, "avg_possessions", 10):
-        under_switches.append("双方节奏联盟后10")
-    if (in_top(away, "drtg", 5) and any(item.get("is_out") for item in home_class["skeleton"])) or (in_top(home, "drtg", 5) and any(item.get("is_out") for item in away_class["skeleton"])):
-        under_switches.append("一方防守前5且对手骨架缺阵")
-    if odds["under_close_odds"] is not None and odds["under_close_odds"] <= 1.50:
-        under_switches.append("小球水位异常低")
+    over_switches, under_switches = structure_switches(
+        away, home, away_class, home_class, odds, away_over, home_over
+    )
     warnings = []
     if odds["total_close"] is not None and odds["total_close"] >= 232.5 and (in_bottom(away, "ortg", 5) or in_bottom(home, "ortg", 5)):
         warnings.append("R18 观察池：进攻倒数前5遇高总分盘口，降置信度")
@@ -581,6 +603,8 @@ def evaluate_game(
         leaders.get(game["home"]["name"], {}),
         roster_experience(str((game.get("away") or {}).get("id") or "")),
         roster_experience(str((game.get("home") or {}).get("id") or "")),
+        away_over,
+        home_over,
     )
     if any("R18" in item for item in warnings) and confidence == "中":
         confidence = "低"
@@ -854,8 +878,11 @@ def build_pregame(games: list[dict[str, Any]], official: dict[str, Any] | None =
             elif official and official.get("ok") and not official_rows:
                 result.setdefault("missing", []).append("官方伤病报告未匹配到本场")
             if any(row.get("status") == "NOT YET SUBMITTED" for row in official_rows):
-                result["action"] = "观望"
-                result.setdefault("risks", []).append("官方伤病报告尚未提交，先观望")
+                result["main_direction"] = "等待官宣"
+                result["action"] = "条件判断"
+                result["confidence"] = "低"
+                result["condition"] = "官方伤病报告尚未提交，官宣前不锁死方向。"
+                result.setdefault("risks", []).append("官方伤病报告尚未提交，先等待官宣")
             results[game["id"]] = result
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             results[game["id"]] = {

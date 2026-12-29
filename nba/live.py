@@ -36,6 +36,34 @@ def half_total(game: dict[str, Any]) -> float | None:
         return None
 
 
+def clock_minutes(clock: Any) -> float:
+    text = str(clock or "").strip()
+    if not text:
+        return 0.0
+    if ":" in text:
+        minutes, seconds = text.split(":", 1)
+        try:
+            return int(minutes) + float(seconds) / 60
+        except ValueError:
+            return 0.0
+    try:
+        return float(text)
+    except ValueError:
+        return 0.0
+
+
+def remaining_periods(game: dict[str, Any], point: str) -> float:
+    if point == "半场":
+        return 2.0
+    period = int(game.get("period") or 0)
+    clock = clock_minutes(game.get("clock"))
+    period_len = 5.0 if period > 4 else 12.0
+    if period <= 0:
+        return 4.0
+    left_full = max(0, 4 - period) if period <= 4 else 0
+    return left_full + (clock / period_len)
+
+
 def checkpoint(game: dict[str, Any]) -> str:
     detail = str(game.get("detail") or "")
     period = int(game.get("period") or 0)
@@ -81,17 +109,14 @@ def evaluate_live(game: dict[str, Any], locked: dict[str, Any] | None = None) ->
     per_period = None
     if not finished and total is not None and line is not None:
         remaining = float(line) - float(total)
-        period = int(game.get("period") or 0)
-        left = 4 - period if period < 4 else 1
-        if point == "半场":
-            left = 2
+        left = remaining_periods(game, point)
         if left > 0:
             per_period = remaining / left
             baseline = float(line) / 4
             if per_period >= baseline + 6:
-                signals.append(f"剩余每节约需 {per_period:.1f} 分，高于赛前节均 {baseline:.1f}，盘口尚未明显回归")
+                signals.append(f"按剩余时间折算，每节约需 {per_period:.1f} 分，高于赛前节均 {baseline:.1f}")
             elif per_period <= baseline - 6:
-                signals.append(f"剩余每节约需 {per_period:.1f} 分，低于赛前节均 {baseline:.1f}，继续大分的空间变窄")
+                signals.append(f"按剩余时间折算，每节约需 {per_period:.1f} 分，低于赛前节均 {baseline:.1f}")
     if not finished and point in {"半场", "第三节", "第四节", "加时1", "加时2"} and half is not None:
         hot_half = line is not None and half > (float(line) / 2)
         cold_shooting = (
