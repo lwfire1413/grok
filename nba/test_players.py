@@ -67,6 +67,31 @@ class PlayerScoreTests(unittest.TestCase):
         self.assertEqual(view["lean"], "客队可用阵容更强")
         self.assertTrue(any("主队确认缺阵" in note for note in view["notes"]))
 
+    def test_only_top_nine_are_maintained_as_core(self) -> None:
+        players = {}
+        for index in range(12):
+            players[str(index)] = {
+                "id": str(index),
+                "name": f"P{index}",
+                "team_id": "1",
+                "position": "G",
+                "avg_minutes": 30 - index,
+                "avg_points": 20 - index,
+                "avg_rebounds": 4.0,
+                "avg_assists": 3.0,
+                "avg_steals": 0.8,
+                "avg_blocks": 0.3,
+                "fg_pct": 45.0,
+                "tp_pct": 35.0,
+            }
+        with patch("nba.players.team_roster", return_value=[]), patch("nba.players.load_overrides", return_value={}):
+            board = build_team_board("1", "Test", [], players=players, forms={})
+        self.assertEqual(len(board["rotation"]), 9)
+        self.assertEqual(board["bench_count"], 3)
+        self.assertTrue(all(item["tier"] == "core" for item in board["rotation"]))
+        bench = [item for item in board["players"] if item["tier"] == "bench"]
+        self.assertTrue(all(item["overall"] == 18.0 for item in bench))
+
     def test_unrated_team_is_missing_not_even(self) -> None:
         with patch("nba.players.team_roster", return_value=[]):
             board = build_team_board("99", "Test", [], players={}, forms={})

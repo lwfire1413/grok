@@ -35,6 +35,7 @@ h3 { font-size: 14px; margin: 12px 0 6px; color: var(--muted); }
 .verdict { display: flex; justify-content: space-between; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 8px 0 12px; background: #202a3d; }
 .verdict strong { font-size: 20px; color: var(--accent); }
 .verdict span { color: var(--muted); font-size: 13px; }
+input.override { width: 64px; border: 1px solid var(--line); background: #10141c; color: var(--text); border-radius: 6px; padding: 4px 6px; }
 @media (max-width: 860px) {
   .top { flex-direction: column; align-items: flex-start; }
   .meta { text-align: left; }

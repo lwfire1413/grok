@@ -13,6 +13,7 @@ from nba.collect import collect_slate
 from nba.live import build_live
 from nba.odds_history import load_history, movement, record_snapshots
 from nba.official_injuries import fetch_official_injuries, injuries_for_matchup
+from nba.players import save_override
 from nba.pregame import build_pregame
 from nba.review import load_ledger, settle_out_of_window, update_ledger
 from nba.teams import present_game, present_pregame
@@ -268,7 +269,26 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:
-        if urlparse(self.path).path == "/api/refresh":
+        path = urlparse(self.path).path
+        if path == "/api/ratings":
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                player_id = str(payload.get("player_id") or "")
+                if not player_id:
+                    self.send_json({"error": "player_id required"}, 400)
+                    return
+                saved = save_override(
+                    player_id,
+                    float(payload.get("manual_override") or 0),
+                    str(payload.get("manual_tags_note") or ""),
+                )
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                self.send_json({"error": str(exc)}, 400)
+                return
+            self.send_json({"ok": True, "player_id": player_id, **saved})
+            return
+        if path == "/api/refresh":
             try:
                 refresh()
             except Exception:

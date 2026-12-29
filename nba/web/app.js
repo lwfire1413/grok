@@ -191,16 +191,22 @@ function playerTable(board, title) {
   const rows = ((board && board.rotation) || []).map((item) => `
     <tr>
       <td>${escapeHtml(item.name || "")}</td>
+      <td>${escapeHtml((item.role_tags || []).join("、"))}</td>
       <td>${escapeHtml(item.status || "Available")}</td>
       <td>${formatNumber(item.overall)}</td>
       <td>${formatNumber(item.form)}</td>
+      <td>${formatNumber(item.replacement_drop)}</td>
       <td>${formatNumber(item.available_score)}</td>
-      <td>${formatNumber(item.avg_points)} / ${formatNumber(item.recent_points)}</td>
-    </tr>`).join("") || `<tr><td colspan="6">球员评分缺失</td></tr>`;
+      <td>
+        <input class="override" data-player-id="${escapeHtml(item.id || "")}" type="number" step="0.5" value="${Number(item.manual_override || 0)}" />
+      </td>
+    </tr>`).join("") || `<tr><td colspan="8">球员评分缺失</td></tr>`;
+  const bench = board && board.bench_count ? `边缘替补 ${board.bench_count} 人，默认基准分 ${formatNumber(board.bench_baseline)}` : "边缘替补未统计";
   return `
-    <h3>${escapeHtml(title)} · 可用分 ${formatNumber(board && board.available_strength)} · 缺阵损失 ${formatNumber(board && board.missing_strength)}</h3>
+    <h3>${escapeHtml(title)} · 核心可用分 ${formatNumber(board && board.available_strength)} · 缺阵替代落差 ${formatNumber(board && board.missing_strength)}</h3>
+    <p class="muted">${escapeHtml(bench)}。核心轮换可人工加减分，保存后下次刷新重算。</p>
     <table>
-      <thead><tr><th>球员</th><th>状态</th><th>综合分</th><th>近况分</th><th>可用分</th><th>场均 / 近5场得分</th></tr></thead>
+      <thead><tr><th>核心</th><th>角色</th><th>状态</th><th>综合分</th><th>近况分</th><th>替代落差</th><th>可用分</th><th>人工分</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
 }
@@ -484,6 +490,20 @@ searchEl.addEventListener("input", () => {
   }
   renderList(latestGames);
   loadDetail(selectedId);
+});
+
+detailEl.addEventListener("change", async (event) => {
+  const input = event.target.closest("input.override");
+  if (!input) return;
+  await fetch("/api/ratings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      player_id: input.dataset.playerId,
+      manual_override: Number(input.value || 0),
+    }),
+  });
+  statusLine.textContent = "人工分已保存，刷新后重算";
 });
 
 refreshBtn.addEventListener("click", async () => {
