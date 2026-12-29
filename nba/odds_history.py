@@ -73,11 +73,17 @@ def movement(rows: list[dict[str, Any]]) -> dict[str, Any]:
     delta = None
     if total_first is not None and total_last is not None:
         delta = float(total_last) - float(total_first)
+    spread_first = first.get("spread_home_close")
+    spread_last = last.get("spread_home_close")
+    spread_delta = None
+    if spread_first is not None and spread_last is not None:
+        spread_delta = float(spread_last) - float(spread_first)
     return {
         "snapshots": len(rows),
         "total_first": total_first,
         "total_last": total_last,
         "total_delta": delta,
-        "spread_first": first.get("spread_home_close"),
-        "spread_last": last.get("spread_home_close"),
+        "spread_first": spread_first,
+        "spread_last": spread_last,
+        "spread_delta": spread_delta,
     }

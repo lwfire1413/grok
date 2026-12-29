@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from nba.positions import is_center, is_guard, normalize_pos
+from nba.recommendation import player_point_adjustment
 
 HOME_COURT = 2.5
 TOTAL_EDGE = 3.0
@@ -95,6 +96,7 @@ def project_matchup(
     home_leaders: dict[str, str] | None = None,
     away_experience: dict[str, int] | None = None,
     home_experience: dict[str, int] | None = None,
+    player_view: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     away_pace = _num(away.get("avg_possessions"))
     home_pace = _num(home.get("avg_possessions"))
@@ -138,6 +140,12 @@ def project_matchup(
     if home_rest.get("b2b"):
         home_pts -= BACK_TO_BACK
         notes.append(f"主队背靠背，预期得分下调 {BACK_TO_BACK:.1f}")
+
+    away_player_adj, home_player_adj, margin_adj, player_notes = player_point_adjustment(player_view)
+    if away_player_adj or home_player_adj:
+        away_pts += away_player_adj
+        home_pts += home_player_adj
+        notes.extend(f"球员体系：{item}" for item in player_notes)
 
     home_pts += HOME_COURT / 2
     away_pts -= HOME_COURT / 2

@@ -51,6 +51,48 @@ def settle_direction(direction: str | None, total: float | None, line: float | N
     return "对" if total < line else "错"
 
 
+def odds_market_snapshot(item: dict[str, Any] | None) -> dict[str, Any]:
+    odds = (item or {}).get("odds") or {}
+    rec = (item or {}).get("recommendation") or {}
+    return {
+        "total_close": odds.get("total_close"),
+        "spread_home_close": odds.get("spread_home_close"),
+        "over_close_odds": odds.get("over_close_odds"),
+        "under_close_odds": odds.get("under_close_odds"),
+        "best_pick": rec.get("best_pick"),
+        "pick_odds": rec.get("pick_odds"),
+        "decision_state": rec.get("decision_state"),
+    }
+
+
+def market_clv(locked: dict[str, Any], closing: dict[str, Any] | None) -> dict[str, Any]:
+    closing = closing or {}
+    start_total = (locked.get("odds") or {}).get("total_close")
+    end_total = closing.get("total_close")
+    total_move = None
+    if start_total is not None and end_total is not None:
+        total_move = float(end_total) - float(start_total)
+    start_spread = (locked.get("odds") or {}).get("spread_home_close")
+    end_spread = closing.get("spread_home_close")
+    spread_move = None
+    if start_spread is not None and end_spread is not None:
+        spread_move = float(end_spread) - float(start_spread)
+    direction = locked.get("main_direction")
+    clv_note = "无总分收盘对照"
+    if direction in {"大球", "小球"} and total_move is not None:
+        favored = total_move < 0 if direction == "小球" else total_move > 0
+        clv_note = "收盘总分对锁定方向有利" if favored else "收盘总分对锁定方向不利，需区分信息与波动"
+    return {
+        "total_at_lock": start_total,
+        "total_at_close": end_total,
+        "total_move": total_move,
+        "spread_at_lock": start_spread,
+        "spread_at_close": end_spread,
+        "spread_move": spread_move,
+        "clv_note": clv_note,
+    }
+
+
 def lockable(item: dict[str, Any] | None) -> bool:
     if not item or item.get("state") == "error":
         return False
@@ -88,6 +130,8 @@ def settle_entry(game: dict[str, Any], entry: dict[str, Any], now: str) -> dict[
     entry["result"] = result
     entry["attribution"] = classify_error(game, locked, result)
     entry["live"] = evaluate_live(game, locked)
+    closing = entry.get("lines_at_close") or {}
+    entry["market_review"] = market_clv(locked, closing)
     if not locked:
         entry["attribution"] = "赛前结论未在开赛前锁定"
     return entry
@@ -139,13 +183,21 @@ def update_ledger(
         incoming = pregame_games.get(game_id)
         if game.get("state") == "pre" and incoming:
             if lockable(incoming) or not lockable(entry.get("locked")):
+                if not entry.get("locked"):
+                    entry["lines_at_lock"] = odds_market_snapshot(incoming)
                 entry["locked"] = incoming
                 entry["locked_at"] = now
+            if lockable(incoming):
+                entry["lines_at_lock"] = entry.get("lines_at_lock") or odds_market_snapshot(incoming)
             entry["away"] = (game.get("away") or {}).get("name")
             entry["home"] = (game.get("home") or {}).get("name")
-        if game.get("state") in {"in", "post"} and not lockable(entry.get("locked")) and lockable(incoming):
-            entry["locked"] = incoming
-            entry["locked_at"] = now
+        if game.get("state") in {"in", "post"}:
+            if incoming and lockable(incoming):
+                entry["lines_at_close"] = odds_market_snapshot(incoming)
+            if not lockable(entry.get("locked")) and lockable(incoming):
+                entry["lines_at_lock"] = odds_market_snapshot(incoming)
+                entry["locked"] = incoming
+                entry["locked_at"] = now
         if game.get("completed"):
             entry = settle_entry(game, entry, now)
             if live_games.get(game_id) is not None:

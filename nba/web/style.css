@@ -35,6 +35,13 @@ h3 { font-size: 14px; margin: 12px 0 6px; color: var(--muted); }
 .verdict { display: flex; justify-content: space-between; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 8px 0 12px; background: #202a3d; }
 .verdict strong { font-size: 20px; color: var(--accent); }
 .verdict span { color: var(--muted); font-size: 13px; }
+.verdict.state-clear strong { color: #5ee08a; }
+.verdict.state-cond strong { color: #f5c04e; }
+.verdict.state-pass strong { color: #9fb0cc; }
+.red-lights { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.red-light { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: #1a2233; }
+.red-light.on { color: #ffb4b4; border-color: #b84a4a; background: #3a1f24; }
+p.lean { margin: 0 0 10px; line-height: 1.5; color: #d8e3f7; font-size: 14px; }
 input.override { width: 64px; border: 1px solid var(--line); background: #10141c; color: var(--text); border-radius: 6px; padding: 4px 6px; }
 @media (max-width: 860px) {
   .top { flex-direction: column; align-items: flex-start; }

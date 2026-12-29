@@ -14,8 +14,10 @@ from typing import Any
 from nba.collect import BASE, SLATE_TZ, fetch_json
 from nba.model import decide_total, project_matchup
 from nba.players import build_team_board, matchup_player_view
+from nba.recommendation import build_recommendation, compute_red_lights
 from nba.positions import is_center, is_guard, likely_starter, normalize_pos
 from nba.scenarios import build_scenarios
+from nba.teams import chinese_name
 
 RECENT_LIMIT = 10
 PACE_FAST_RANK = 10
@@ -77,6 +79,8 @@ def parse_odds(summary: dict[str, Any]) -> dict[str, Any]:
     away_spread = point_spread.get("away") or {}
     over = total.get("over") or {}
     under = total.get("under") or {}
+    home_close_spread = home_spread.get("close") or {}
+    away_close_spread = away_spread.get("close") or {}
     home_money = moneyline.get("home") or {}
     away_money = moneyline.get("away") or {}
     return {
@@ -89,6 +93,8 @@ def parse_odds(summary: dict[str, Any]) -> dict[str, Any]:
         ),
         "spread_away_open": parse_line((away_spread.get("open") or {}).get("line")),
         "spread_away_close": parse_line((away_spread.get("close") or {}).get("line")),
+        "spread_home_close_odds": american_to_decimal(home_close_spread.get("odds")),
+        "spread_away_close_odds": american_to_decimal(away_close_spread.get("odds")),
         "total_open": parse_line((over.get("open") or {}).get("line")),
         "total_close": parse_line(
             (over.get("close") or {}).get("line")
@@ -573,6 +579,22 @@ def evaluate_game(
         warnings.append("R18 观察池：进攻倒数前5遇高总分盘口，降置信度")
     if rim_protector_questionable(away_class, leaders.get(game["away"]["name"], {})) or rim_protector_questionable(home_class, leaders.get(game["home"]["name"], {})):
         warnings.append("R19 观察池：首发中锋/护框核心出战成疑，官宣前只给条件单")
+    player_view = None
+    player_risk = None
+    try:
+        away_board = build_team_board(
+            str((game.get("away") or {}).get("id") or ""),
+            str((game.get("away") or {}).get("name") or ""),
+            injuries.get(game["away"]["name"], []),
+        )
+        home_board = build_team_board(
+            str((game.get("home") or {}).get("id") or ""),
+            str((game.get("home") or {}).get("name") or ""),
+            injuries.get(game["home"]["name"], []),
+        )
+        player_view = matchup_player_view(away_board, home_board)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        player_risk = f"球员评分未生成：{exc}"
     model = project_matchup(
         away,
         home,
@@ -585,6 +607,7 @@ def evaluate_game(
         leaders.get(game["home"]["name"], {}),
         roster_experience(str((game.get("away") or {}).get("id") or "")),
         roster_experience(str((game.get("home") or {}).get("id") or "")),
+        player_view=player_view,
     )
     decision = decide_total(model, over_switches, under_switches)
     main_direction = decision["main_direction"]
@@ -647,19 +670,7 @@ def evaluate_game(
         risks.append("公开总分盘口缺失，主方向不升级")
     if not reasons:
         risks.append("基础数据不足，主方向不升级")
-    player_view = None
-    try:
-        away_board = build_team_board(
-            str((game.get("away") or {}).get("id") or ""),
-            str((game.get("away") or {}).get("name") or ""),
-            injuries.get(game["away"]["name"], []),
-        )
-        home_board = build_team_board(
-            str((game.get("home") or {}).get("id") or ""),
-            str((game.get("home") or {}).get("name") or ""),
-            injuries.get(game["home"]["name"], []),
-        )
-        player_view = matchup_player_view(away_board, home_board)
+    if player_view:
         if player_view.get("strength_gap_away") is not None and player_view.get("lean") not in {None, "均势", "球员评分缺失"}:
             reasons.append(
                 f"球员体系：{player_view['lean']}，可用分差 {player_view.get('strength_gap_away')}"
@@ -667,8 +678,19 @@ def evaluate_game(
         elif player_view.get("lean") == "球员评分缺失":
             risks.append("球员评分缺失，本场不按可用阵容比较")
         reasons.extend(player_view.get("notes") or [])
-    except (OSError, ValueError, TypeError, KeyError) as exc:
-        risks.append(f"球员评分未生成：{exc}")
+    elif player_risk:
+        risks.append(player_risk)
+    red_lights = compute_red_lights(
+        player_view=player_view,
+        odds=odds,
+        away_rest=away_rest,
+        home_rest=home_rest,
+        away_class=away_class,
+        home_class=home_class,
+    )
+    for light in red_lights:
+        if light.get("active"):
+            risks.append(f"数据红灯·{light.get('label')}：{light.get('detail')}")
     payload = {
         "state": "ready",
         "main_direction": main_direction,
@@ -691,8 +713,51 @@ def evaluate_game(
         },
         "missing": pregame_missing(away, home, odds),
         "players": player_view,
+        "red_lights": red_lights,
     }
+    attach_recommendation(
+        payload,
+        chinese_name(game["away"]["name"]) or game["away"]["name"],
+        chinese_name(game["home"]["name"]) or game["home"]["name"],
+    )
     return payload
+
+
+def attach_recommendation(result: dict[str, Any], away_name: str, home_name: str) -> None:
+    if result.get("state") != "ready":
+        return
+    model = result.get("model") or {}
+    red_lights = result.get("red_lights")
+    if not red_lights:
+        teams = result.get("teams") or {}
+        away_team = teams.get("away") or {}
+        home_team = teams.get("home") or {}
+        red_lights = compute_red_lights(
+            player_view=result.get("players"),
+            odds=result.get("odds") or {},
+            away_rest={"b2b": away_team.get("b2b"), "rest_days": away_team.get("rest_days")},
+            home_rest={"b2b": home_team.get("b2b"), "rest_days": home_team.get("rest_days")},
+            away_class={"skeleton": away_team.get("skeleton_injuries") or [], "rotation": away_team.get("rotation_injuries") or []},
+            home_class={"skeleton": home_team.get("skeleton_injuries") or [], "rotation": home_team.get("rotation_injuries") or []},
+        )
+        result["red_lights"] = red_lights
+    recommendation = build_recommendation(
+        model=model,
+        odds=result.get("odds") or {},
+        main_direction=result.get("main_direction") or "观望",
+        side_view=result.get("side_view") or model.get("side_view") or "观望",
+        action=result.get("action") or "观望",
+        confidence=result.get("confidence") or "低",
+        scenarios=result.get("scenarios") or {},
+        player_view=result.get("players"),
+        red_lights=red_lights,
+        waiting_official=result.get("main_direction") == "等待官宣",
+        home_name=home_name,
+        away_name=away_name,
+    )
+    result["recommendation"] = recommendation
+    result["subjective_lean"] = recommendation.get("subjective_lean")
+    result["decision_state"] = recommendation.get("decision_state")
 
 
 def summarize_team(team: dict[str, Any], rest: dict[str, Any], injuries: dict[str, Any], recent_over: float | None) -> dict[str, Any]:
@@ -908,6 +973,11 @@ def build_pregame(games: list[dict[str, Any]], official: dict[str, Any] | None =
                 result["confidence"] = "低"
                 result["condition"] = "官方伤病报告尚未提交，官宣前不锁死方向。"
                 result.setdefault("risks", []).append("官方伤病报告尚未提交，先等待官宣")
+            attach_recommendation(
+                result,
+                chinese_name(str(game["away"].get("name") or "")) or str(game["away"].get("name") or ""),
+                chinese_name(str(game["home"].get("name") or "")) or str(game["home"].get("name") or ""),
+            )
             results[game["id"]] = result
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             results[game["id"]] = {

@@ -163,14 +163,20 @@ function renderDetail(game) {
 }
 
 function gameHint(game) {
-  if (game.state === "pre" && game.pregame && game.pregame.main_direction) {
+  if (game.state === "pre" && game.pregame) {
+    const rec = game.pregame.recommendation || {};
+    const state = rec.decision_state || game.pregame.decision_state || game.pregame.main_direction;
+    const pick = rec.best_pick ? ` · ${rec.best_pick} @${formatNumber(rec.pick_odds)}` : "";
+    const lean = rec.subjective_lean || game.pregame.subjective_lean;
+    const leanShort = lean ? ` · ${String(lean).slice(0, 36)}${String(lean).length > 36 ? "…" : ""}` : "";
+    if (state || pick) return ` · ${state || "赛前"}${pick}${leanShort}`;
     const model = game.pregame.model || {};
     const edge = model.total_edge;
     const edgeText = edge === null || edge === undefined ? "" : ` ${edge > 0 ? "+" : ""}${Number(edge).toFixed(1)}`;
     const modelText = model.model_total == null ? "模型缺失" : `模型 ${Number(model.model_total).toFixed(1)}`;
     const market = model.market_total ?? ((game.pregame.odds || {}).total_close);
     const marketText = market == null ? "盘口缺失" : `盘口 ${Number(market).toFixed(1)}`;
-    return ` · ${game.pregame.main_direction}${edgeText} · ${modelText} / ${marketText}`;
+    return ` · ${game.pregame.main_direction || "观望"}${edgeText} · ${modelText} / ${marketText}`;
   }
   if (game.state === "in" && game.live && game.live.action) return ` · ${game.live.action}`;
   if (game.completed && game.review && game.review.result) return ` · 复盘 ${game.review.result}`;
@@ -224,6 +230,37 @@ function playerHtml(pregame) {
   `;
 }
 
+function redLightsHtml(pregame) {
+  const lights = (pregame && (pregame.red_lights || (pregame.recommendation || {}).red_lights)) || [];
+  if (!lights.length) return "";
+  const chips = lights.map((item) => {
+    const cls = item.active ? "red-light on" : "red-light";
+    return `<span class="${cls}" title="${escapeHtml(item.detail || "")}">${escapeHtml(item.label || "")}</span>`;
+  }).join("");
+  return `<motion-div class="red-lights">${chips}</motion-div>`.replace("motion-div", "div");
+}
+
+function recommendationHtml(pregame) {
+  const rec = (pregame && pregame.recommendation) || {};
+  const state = rec.decision_state || pregame.decision_state || "暂不推荐";
+  const stateClass = state === "明确推荐" ? "state-clear" : state === "条件单" ? "state-cond" : "state-pass";
+  const pickLine = rec.best_pick
+    ? `<p><strong>单场选项</strong> ${escapeHtml(rec.pick_market || "")} · ${escapeHtml(rec.best_pick)} · 赔率 ${formatNumber(rec.pick_odds)}</p>`
+    : `<p class="muted">单场选项：暂无满足 ≥1.5 赔率的信心项</p>`;
+  const scenario = rec.scenario_split ? `<p class="muted">条件分支：${escapeHtml(rec.scenario_split)}</p>` : "";
+  return `
+    <h2>主观赛前输出</h2>
+    <div class="verdict ${stateClass}">
+      <strong>${escapeHtml(state)}</strong>
+      <span>${escapeHtml(rec.decision_reason || "")}</span>
+    </div>
+    ${redLightsHtml(pregame)}
+    <p class="lean">${escapeHtml(rec.subjective_lean || pregame.subjective_lean || "主观推测生成中")}</p>
+    ${pickLine}
+    ${scenario}
+  `;
+}
+
 function renderPregame(pregame, game) {
   if (!pregame) {
     const reason = game.pregame_error ? `赛前判断未生成：${game.pregame_error}` : "赛前判断未生成。";
@@ -239,7 +276,8 @@ function renderPregame(pregame, game) {
   const model = pregame.model || {};
   const condition = pregame.condition ? `<p class="muted">触发条件：${escapeHtml(pregame.condition)}</p>` : "";
   return `
-    <h2>赛前判断</h2>
+    ${recommendationHtml(pregame)}
+    <h2>模型赛前判断</h2>
     <div class="verdict">
       <strong>${escapeHtml(pregame.main_direction || "观望")}</strong>
       <span>模型偏向 ${escapeHtml(pregame.model_lean || model.total_view || "观望")} · 置信度 ${escapeHtml(pregame.confidence || "低")} · 建议 ${escapeHtml(pregame.action || "观望")} · 让分倾向 ${escapeHtml(pregame.side_view || model.side_view || "观望")}</span>
@@ -308,6 +346,8 @@ function renderReview(review) {
       <span>${escapeHtml(review.attribution || "待归因")}</span>
     </div>
     <p class="muted">锁定方向 ${escapeHtml(locked.main_direction || "未锁定")} · 终场总分 ${formatLine(review.final_total)} · 盘口 ${formatLine(review.line)}</p>
+    <p class="muted">出判断时总分 ${formatLine((review.lines_at_lock || {}).total_close)} → 收盘 ${formatLine((review.lines_at_close || {}).total_close)} · ${escapeHtml(((review.market_review || {}).clv_note) || "盘口复盘缺失")}</p>
+    <p class="muted">单场选项锁定：${escapeHtml((review.lines_at_lock || {}).best_pick || "无")} @${formatNumber((review.lines_at_lock || {}).pick_odds)}</p>
   `;
 }
 
